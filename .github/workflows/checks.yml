@@ -90,6 +90,14 @@ jobs:
           webosbrew-ipk-verify --format markdown --details --fw-releases '>=2.2' dist/*.ipk
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Upload the IPK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glasshouse-ipk
+          path: dist/*.ipk
+          if-no-files-found: error
+          retention-days: 14
 
   # The unit tests on the node each kind of supported TV runs, since a
   # laptop's node accepts calls an older one lacks: 0.10 on webOS 2
