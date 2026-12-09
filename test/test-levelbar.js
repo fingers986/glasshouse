@@ -244,7 +244,8 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   var qml = levelBar.COMPOSITOR_BAR_QML;
   var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
   var scope = vm.createContext({
-    nativeLook: true, rightEdge: true, volumeBar: null,
+    nativeLook: true, rightEdge: true, volumeBar: null, volumeMute: null,
+    volumeStyle: 'dial', tvLevel: false, dialVolumeVisible: false, hideLgMute: function () {},
     fade: { stop: function () {} }, hold: { restart: function () {} }
   });
   vm.runInContext(show, scope);
@@ -273,6 +274,11 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
     assert.strictEqual(scope.mode, pair[1]);
     assert.strictEqual(scope.muted, false, 'brightness never uses the mute presentation');
   });
+  scope.volumeStyle = 'original';
+  showInside(22, null, 'volume');
+  assert.strictEqual(scope.mode, 'lg', 'original ARC presentation keeps the confirmed level');
+  assert.strictEqual(scope.level, 22);
+  assert.strictEqual(scope.opacity, 1);
   scope.nativeLook = false;
   showInside(50, 'lg');
   assert.strictEqual(scope.mode, 'lgdrawn');
@@ -473,7 +479,7 @@ step('switched off or cleared, the filter forgets the level and gives LG\'s bar 
 
 step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it otherwise', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
-  assert.ok(/property bool speakerOwns: \(speakerLevel >= 0 \|\| speakerMuted\) && volumeBar !== null && volumeBar\.exterior === true/.test(qml));
+  assert.ok(/property bool speakerOwns: !tvLevel && \(speakerLevel >= 0 \|\| speakerMuted\) && volumeBar !== null && volumeBar\.exterior === true/.test(qml));
   assert.ok(/onOpening: bar\.lgVolume\(false\); onOpened: bar\.lgVolume\(true\)/.test(qml), 'LG\'s volume bar goes through lgVolume');
   assert.ok(/onClosed: bar\.hideLg\(false\)/.test(qml), 'LG\'s bar gets its content back as it closes');
   var flat = qml.replace(/\n/g, ' ');
@@ -481,17 +487,17 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(!/volumeBar\.closeView\(\); \}\s*'?,?\s*'?\s*else show\(speakerLevel/.test(flat), 'LG\'s bar is no longer closed against its own reopening');
   assert.ok(/volumeBar\.isOpen && !lgHidden\) volumeBar\.closeView\(\)/.test(flat), 'a hidden LG bar is left to close by itself');
   assert.ok(/lgScale = volumeBar\.scale === 0 \? 1 : volumeBar\.scale; volumeBar\.scale = 0;/.test(flat) && /else volumeBar\.scale = lgScale;/.test(flat), 'hides by scale and never saves a stranded zero as the original');
-  assert.ok(/function lgVolume\(done\) \{\s*if \(!speakerOwns\) \{ hideLg\(false\); giveWay\(done\); return; \}/.test(flat), 'when ARC does not own it, opening the native bar also restores it');
+  assert.ok(/if \(!speakerOwns \|\| \(volumeStyle === "original" && \(speakerMuted \|\| speakerLevel < 0\)\)\) \{ hideLg\(false\); giveWay\(done\); return; \}/.test(flat), 'when ARC does not own it, opening the native bar also restores it');
   assert.ok(/onSpeakerOwnsChanged: if \(!speakerOwns\) hideLg\(false\)/.test(qml), 'releases on an output change before the next volume event');
-  assert.ok(/Component\.onDestruction: hideLg\(false\)/.test(qml), 'teardown explicitly releases native UI');
+  assert.ok(/Component\.onDestruction: \{ hideLg\(false\); hideLgMute\(false\); \}/.test(qml), 'teardown explicitly releases native UI');
   assert.ok(/onOpening: bar\.lgMute\(false\); onOpened: bar\.lgMute\(true\)/.test(qml), 'LG\'s own mute cue can show the ARC mute Dial');
-  assert.ok(/function lgMute\(done\) \{\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(flat), 'LG keeps its mute behaviour outside ARC');
+  assert.ok(/if \(!speakerOwns \|\| volumeStyle !== "dial"\) \{ giveWay\(done\); return; \}/.test(flat), 'LG keeps its mute behaviour outside ARC');
   assert.ok(/text: bar\.muted \? "MUTE" : bar\.digits/.test(qml), 'mute replaces the number with the MUTE label');
   assert.ok(/color: bar\.muted \? "#ef4444" : "white"/.test(qml), 'the MUTE label is red');
   assert.ok(!/glasshouseMuteIcon/.test(qml), 'Dial does not draw a separate mute glyph');
   assert.ok(/source: bar\.img \+ "ic_speaker\.png"; visible: bar\.kind === "volume" && status === Image\.Ready/.test(qml), 'a volume shows LG\'s speaker where it loads');
   assert.ok(/visible: bar\.kind === "volume" && speakerImage\.status !== Image\.Ready/.test(qml), 'and a drawn one where it does not');
-  assert.ok(/property real arcLevel: bar\.muted \? 0 : bar\.level/.test(qml), 'the Dial ring resets to zero when muted');
+  assert.ok(/property real arcLevel: bar\.muted \? 0 : Math\.min/.test(qml), 'the Dial ring resets to zero when muted');
   assert.ok(!/\bcomponent \w+:/.test(qml), 'no inline component, which needs Qt 5.15');
   done();
 });

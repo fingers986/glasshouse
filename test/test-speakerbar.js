@@ -136,5 +136,64 @@ step('shutdown with the setting off writes nothing', function () {
   assert.deepEqual(levels, []);
 });
 
+step('TV-managed Dial uses only confirmed changes, with ARC switched off independently', function () {
+  var events = [], arcEnabled = true, dialEnabled = true;
+  subs = [];
+  speakerBar.init({ cecVolume: cec, subscription: FakeSub,
+    setLevel: function (l, m, tv) { events.push([l, m, tv]); },
+    enabled: function () { return arcEnabled; }, dial: function () { return dialEnabled; } });
+  speakerBar.refresh();
+  var settings = subs[0].handlers;
+  function out(key) { settings.message({ returnValue: true, settings: { soundOutput: key } }); }
+  function vol(handler, key, n, mute, adjustable) {
+    handler.message({ returnValue: true, volumeStatus: { soundOutput: key, volume: n, muteStatus: !!mute, adjustVolume: adjustable } });
+  }
+  out('external_arc');
+  assert.strictEqual(subs.length, 1, 'ARC does not read TV master volume');
+  report(20); report(22); report(null, true);
+  assert.deepEqual(events, [[20, false, undefined], [22, false, undefined], [null, true, undefined]]);
+  arcEnabled = false;
+  speakerBar.refresh();
+  report(24);
+  assert.strictEqual(events[events.length - 1][0], -1, 'ARC off does not accept CEC or TV volume');
+  out('tv_speaker');
+  var master = subs[1].handlers;
+  vol(master, 'external_arc', 77, false, true);
+  assert.strictEqual(events[events.length - 1][0], -1, 'a late report from the old output is ignored');
+  vol(master, 'internal', 9, false, true);
+  assert.deepEqual(events[events.length - 1], [9, false, { label: 'TV', draw: false }], 'seeds without showing');
+  out('tv_speaker');
+  vol(master, 'internal', 11, false, true);
+  assert.deepEqual(events[events.length - 1], [11, false, { label: 'TV', draw: true }]);
+  vol(master, 'internal', 11, true, true);
+  assert.deepEqual(events[events.length - 1], [11, true, { label: 'TV', draw: true }]);
+  out('bt_soundbar');
+  assert.strictEqual(subs[1].running, false);
+  vol(master, 'internal', 20, false, true);
+  assert.strictEqual(events[events.length - 1][0], -1, 'changing route clears the old Dial and stops old reports');
+  var bt = subs[2].handlers;
+  vol(bt, 'bt_soundbar', 25, false, true);
+  vol(bt, 'bt_soundbar', 26, false, true);
+  assert.deepEqual(events[events.length - 1], [26, false, { label: 'BLUETOOTH', draw: true }]);
+  bt.message({ returnValue: true, volumeStatus: { maxVolume: 32, muteStatus: true } });
+  assert.deepEqual(events[events.length - 1], [26, true, { label: 'BLUETOOTH', draw: true, max: 32 }], 'partial updates keep the confirmed level and carry the route maximum');
+  out('external_arc');
+  assert.strictEqual(events[events.length - 1][0], -1, 'returning to ARC clears the Bluetooth label and value');
+  out('external_optical');
+  var optical = subs[3].handlers;
+  vol(optical, 'ext_speaker_optical', 10, false, false);
+  assert.strictEqual(events[events.length - 1][0], -1, 'an optical placeholder does not draw');
+  out('headphone');
+  subs[4].handlers.message({ returnValue: false, errorText: 'Unknown method' });
+  assert.strictEqual(subs[5].uri, 'com.webos.audio/getVolume');
+  subs[5].handlers.message({ returnValue: true, scenario: 'mastervolume_headphone', volume: 8, muted: false });
+  subs[5].handlers.message({ returnValue: true, scenario: 'mastervolume_headphone', volume: 9, muted: false });
+  assert.deepEqual(events[events.length - 1], [9, false, { label: 'HEADPHONES', draw: true }]);
+  dialEnabled = false;
+  speakerBar.refresh();
+  assert.strictEqual(events[events.length - 1][0], -1, 'original style releases the TV-managed Dial');
+  assert.strictEqual(subs[5].running, false);
+});
+
 steps.forEach(function (s) { s.fn(); console.log('  ✓ ' + s.name); });
 console.log('test-speakerbar.js passed');

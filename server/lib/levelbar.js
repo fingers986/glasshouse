@@ -44,6 +44,7 @@ var sub = null;
 var level = -1;              // -1: not known
 var idleTimer = null;
 var styleCache = { value: 'lg', at: 0 };
+/** @type {{level: (number|null), muted: boolean, tv?: {label: string, draw: boolean, max?: number}}|null} */
 var speakerNext = null;      // the level waiting to be written, null: none
 var speakerWriting = false;
 
@@ -115,6 +116,10 @@ function setSpeakerVolume(value, cb) {
   if (!lunaFn || (n !== null && !isFinite(n))) return cb({ ok: false });
   var level = n === null ? null : (n < 0 ? -1 : Math.min(100, n));
   speakerNext = { level: level, muted: level !== -1 && report.muted === true };
+  if (level !== -1 && report.tv && typeof report.tv.label === 'string') {
+    speakerNext.tv = { label: report.tv.label.slice(0, 80), draw: report.tv.draw === true };
+    if (typeof report.tv.max === 'number' && isFinite(report.tv.max) && report.tv.max > 0) speakerNext.tv.max = report.tv.max;
+  }
   if (!speakerWriting) writeSpeaker();
   cb({ ok: true });
 }
@@ -123,6 +128,7 @@ function writeSpeaker() {
   if (speakerNext === null) { speakerWriting = false; return; }
   var configs = {};
   configs[SPEAKER_KEY] = { level: speakerNext.level, muted: speakerNext.muted, at: Date.now() };
+  if (speakerNext.tv) configs[SPEAKER_KEY].tv = speakerNext.tv;
   speakerNext = null;
   speakerWriting = true;
   lunaFn('com.webos.service.config/setConfigs', { configs: configs }, function (r) {
@@ -231,7 +237,13 @@ var COMPOSITOR_BAR_QML = [
   '    property int speakerLevel: -1',
   '    property bool speakerMuted: false',
   '    property bool muted: false',
-  '    property bool speakerOwns: (speakerLevel >= 0 || speakerMuted) && volumeBar !== null && volumeBar.exterior === true',
+  '    property string volumeStyle: "dial"',
+  '    property string speakerLabel: "HDMI ARC"',
+  '    property bool tvLevel: false',
+  '    property real speakerMax: 100',
+  '    property bool dialVolumeVisible: opacity > 0 && kind === "volume" && mode === "dial"',
+  '    onOpacityChanged: if (opacity <= 0) { hideLg(false); hideLgMute(false); }',
+  '    property bool speakerOwns: !tvLevel && (speakerLevel >= 0 || speakerMuted) && volumeBar !== null && volumeBar.exterior === true',
   '    // Whether every picture of LG\'s bar loaded from this TV.',
   '    property bool ready: trackImage.status === Image.Ready && fillImage.status === Image.Ready && capTop.status === Image.Ready &&',
   '                         capBottom.status === Image.Ready && arrowUp.status === Image.Ready && arrowDown.status === Image.Ready',
@@ -242,15 +254,20 @@ var COMPOSITOR_BAR_QML = [
   '    function show(value, style, which, mute) {',
   '        kind = which === "volume" ? "volume" : "brightness";',
   '        muted = kind === "volume" && mute === true;',
-  '        mode = kind === "volume" ? "dial" : (style === "horizontal" ? "h" : style === "vertical" ? "v" : (nativeLook ? "lg" : "lgdrawn"));',
+  '        if (kind === "volume" && volumeStyle === "original" && (muted || value < 0)) return false;',
+  '        mode = kind === "volume" && volumeStyle === "dial" ? "dial" : (style === "horizontal" ? "h" : style === "vertical" ? "v" : (nativeLook ? "lg" : "lgdrawn"));',
   '        level = Math.max(0, Math.min(100, Math.round(value)));',
   '        fade.stop();',
   '        opacity = 1;',
   '        hold.restart();',
+  '        if (kind === "volume" && tvLevel && volumeBar && volumeBar.isOpen) hideLg(true);',
+  '        if (dialVolumeVisible && muted && volumeMute && volumeMute.isOpen) hideLgMute(true);',
+  '        if (!muted) hideLgMute(false);',
   '        if (rightEdge && volumeBar && volumeBar.isOpen && !lgHidden) volumeBar.closeView();',
   '        return true;',
   '    }',
   '    function hide() { hold.stop(); fade.start(); }',
+  '    function clearVolume() { hold.stop(); fade.stop(); opacity = 0; }',
   '    // Drawn over LG\'s volume view: fading both at once would leave the track at',
   '    // three quarters for a moment, so this one stays until LG\'s has faded in',
   '    // underneath (opened), then fades out over it. Restarting hold on opening',
@@ -270,7 +287,16 @@ var COMPOSITOR_BAR_QML = [
   '    // A reloaded filter can find a cached LG item left at zero by an older copy.',
   '    onVolumeBarChanged: if (volumeBar && volumeBar.scale === 0 && !lgHidden) volumeBar.scale = 1',
   '    onSpeakerOwnsChanged: if (!speakerOwns) hideLg(false)',
-  '    Component.onDestruction: hideLg(false)',
+  '    Component.onDestruction: { hideLg(false); hideLgMute(false); }',
+  '    property bool lgMuteHidden: false',
+  '    property real lgMuteScale: 1',
+  '    onVolumeMuteChanged: if (volumeMute && volumeMute.scale === 0 && !lgMuteHidden) volumeMute.scale = 1',
+  '    function hideLgMute(hide) {',
+  '        if (!volumeMute || hide === lgMuteHidden) return;',
+  '        if (hide) { lgMuteScale = volumeMute.scale === 0 ? 1 : volumeMute.scale; volumeMute.scale = 0; }',
+  '        else volumeMute.scale = lgMuteScale;',
+  '        lgMuteHidden = hide;',
+  '    }',
   '    function hideLg(hide) {',
   '        if (!volumeBar || hide === lgHidden) return;',
   '        if (hide) { lgScale = volumeBar.scale === 0 ? 1 : volumeBar.scale; volumeBar.scale = 0; }',
@@ -278,15 +304,17 @@ var COMPOSITOR_BAR_QML = [
   '        lgHidden = hide;',
   '    }',
   '    function lgVolume(done) {',
-  '        if (!speakerOwns) { hideLg(false); giveWay(done); return; }',
+  '        if (tvLevel && dialVolumeVisible) { if (!done) hideLg(true); return; }',
+  '        if (!speakerOwns || (volumeStyle === "original" && (speakerMuted || speakerLevel < 0))) { hideLg(false); giveWay(done); return; }',
   '        if (!done) { hideLg(true); show(speakerLevel, null, "volume", speakerMuted); }',
   '    }',
   '    function lgMute(done) {',
-  '        if (!speakerOwns) { giveWay(done); return; }',
-  '        if (!done) show(speakerLevel, null, "volume", true);',
+  '        if (tvLevel && dialVolumeVisible && muted) { if (!done) hideLgMute(true); return; }',
+  '        if (!speakerOwns || volumeStyle !== "dial") { giveWay(done); return; }',
+  '        if (!done) { hideLgMute(true); show(speakerLevel, null, "volume", true); }',
   '    }',
   '    Connections { target: bar.volumeBar; ignoreUnknownSignals: true; onOpening: bar.lgVolume(false); onOpened: bar.lgVolume(true); onClosed: bar.hideLg(false) }',
-  '    Connections { target: bar.volumeMute; ignoreUnknownSignals: true; onOpening: bar.lgMute(false); onOpened: bar.lgMute(true) }',
+  '    Connections { target: bar.volumeMute; ignoreUnknownSignals: true; onOpening: bar.lgMute(false); onOpened: bar.lgMute(true); onClosed: bar.hideLgMute(false) }',
   '    Timer { id: hold; interval: bar.mode === "h" || bar.mode === "v" ? 1600 : 1500; onTriggered: fade.start() }',
   '    NumberAnimation { id: fade; target: bar; property: "opacity"; to: 0; duration: 150 }',
   '    Text { id: widest; visible: false; text: "000"; font.family: bar.family; font.pixelSize: 36 * bar.s; font.weight: Font.Medium }',
@@ -523,7 +551,7 @@ var COMPOSITOR_BAR_QML = [
   '        }',
   '        Canvas {',
   '            anchors.fill: parent',
-  '            property real arcLevel: bar.muted ? 0 : bar.level',
+  '            property real arcLevel: bar.muted ? 0 : Math.min(100, bar.level * 100 / bar.speakerMax)',
   '            property color arcColor: bar.muted ? "#ef4444" : "#f1f5f9"',
   '            Behavior on arcLevel { NumberAnimation { duration: dial.visible ? 60 : 0 } }',
   '            onArcLevelChanged: if (visible) requestPaint()',
@@ -559,9 +587,12 @@ var COMPOSITOR_BAR_QML = [
   '                font.letterSpacing: -bar.s',
   '            }',
   '            Text {',
-  '                width: parent.width',
   '                horizontalAlignment: Text.AlignHCenter',
-  '                text: "HDMI ARC"',
+  '                objectName: "glasshouseDialOutput"',
+  '                width: parent.width - 16 * bar.s',
+  '                anchors.horizontalCenter: parent.horizontalCenter',
+  '                elide: Text.ElideRight',
+  '                text: bar.speakerLabel',
   '                color: "#a6ffffff"',
   '                font.family: bar.family',
   '                font.pixelSize: Math.max(1, Math.round(11 * bar.s))',
@@ -591,8 +622,12 @@ function filterConfig() {
     '        glasshouseOsd = value.osd === true;',
     '        glasshouseOsdStyle = value.osdStyle === "horizontal" || value.osdStyle === "vertical" ? value.osdStyle : "lg";',
     '        glasshouseSpeaker = value.speakerBar === true;',
-    '        if (!glasshouseSpeaker) glasshouseSpeakerClear();',
-    '        else if (glasshouseSpeakerLast) glasshouseSpeakerApply(glasshouseSpeakerLast);',
+    '        var volumeStyle = value.volumeOsdStyle === "dial" || (value.volumeOsdStyle === undefined && glasshouseSpeaker) ? "dial" : "original";',
+    '        if (volumeStyle !== glasshouseVolumeStyle && glasshouseOsdBar && glasshouseOsdBar.kind === "volume") glasshouseSpeakerClear();',
+    '        glasshouseVolumeStyle = volumeStyle;',
+    '        if (glasshouseOsdBar) glasshouseOsdBar.volumeStyle = volumeStyle;',
+    '        if (glasshouseSpeakerLast) glasshouseSpeakerApply(glasshouseSpeakerLast, false);',
+    '        else if (!glasshouseSpeaker) glasshouseSpeakerClear();',
     '        if (glasshouseOsd || glasshouseSpeakerLevel >= 0 || glasshouseSpeakerMuted) glasshouseCompositorBar();',
     '        else glasshouseDropBar();'
   ].join('\n');
@@ -621,6 +656,7 @@ function filterShow(inputBarId) {
     'var glasshouseSpeakerLevel = -1;',
     'var glasshouseSpeakerMuted = false;',
     'var glasshouseSpeaker = false;',
+    'var glasshouseVolumeStyle = "original";',
     // The value last read, kept for the switch, whose answer may come after it.
     'var glasshouseSpeakerLast = null;',
     // views is the compositor's key-filter item's own property, reached by
@@ -635,6 +671,7 @@ function filterShow(inputBarId) {
     '    try {',
     '        var item = bar.volumeBar, wasHidden = bar.lgHidden === true;',
     '        if (typeof bar.hideLg === "function") bar.hideLg(false);',
+    '        if (typeof bar.hideLgMute === "function") bar.hideLgMute(false);',
     '        if (wasHidden && item && item.scale === 0) item.scale = 1;',
     '    } catch (e) {}',
     '    try { bar.destroy(); } catch (e) {}',
@@ -657,6 +694,7 @@ function filterShow(inputBarId) {
     '            glasshouseVolumeViews(glasshouseOsdBar, views.starfishVolume);',
     '            glasshouseOsdBar.speakerLevel = glasshouseSpeakerLevel;',
     '            glasshouseOsdBar.speakerMuted = glasshouseSpeakerMuted;',
+    '            glasshouseOsdBar.volumeStyle = glasshouseVolumeStyle;',
     '        }',
     '    } catch (e) {',
     '        glasshouseOsdBar = false;',
@@ -691,6 +729,7 @@ function filterShow(inputBarId) {
     '        var native = {};',
     '        glasshouseVolumeViews(native, views.starfishVolume);',
     '        if (native.volumeBar && native.volumeBar.scale === 0) native.volumeBar.scale = 1;',
+    '        if (native.volumeMute && native.volumeMute.scale === 0) native.volumeMute.scale = 1;',
     '    } catch (e) {}',
     '}',
     // The level the server wrote to glasshouse.speakerVolume: kept for LG's volume bar
@@ -702,8 +741,13 @@ function filterShow(inputBarId) {
     '        if (!glasshouseOsdBar) return;',
     '        glasshouseOsdBar.speakerLevel = -1;',
     '        glasshouseOsdBar.speakerMuted = false;',
+    '        glasshouseOsdBar.tvLevel = false;',
     '        glasshouseOsdBar.hideLg(false);',
-    '        if (glasshouseOsdBar.kind === "volume") glasshouseOsdBar.hide();',
+    '        if (typeof glasshouseOsdBar.hideLgMute === "function") glasshouseOsdBar.hideLgMute(false);',
+    '        if (glasshouseOsdBar.kind === "volume") {',
+    '            if (typeof glasshouseOsdBar.clearVolume === "function") glasshouseOsdBar.clearVolume();',
+    '            else glasshouseOsdBar.hide();',
+    '        }',
     '    } catch (e) {}',
     '}',
     'function glasshouseSpeakerChanged(payload) {',
@@ -712,22 +756,26 @@ function filterShow(inputBarId) {
     '        var v = r && r.configs && r.configs[' + JSON.stringify(SPEAKER_KEY) + '];',
     '        if (!v || (v.level !== null && (typeof v.level !== "number" || !isFinite(v.level)))) return;',
     '        glasshouseSpeakerLast = v;',
-    '        glasshouseSpeakerApply(v);',
+    '        glasshouseSpeakerApply(v, true);',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e + "; speaker level not drawn");',
     '    }',
     '}',
-    'function glasshouseSpeakerApply(v) {',
+    'function glasshouseSpeakerApply(v, draw) {',
     '    try {',
-    '        if (!glasshouseSpeaker || v.level < 0 || (v.level === null && v.muted !== true)) return glasshouseSpeakerClear();',
+    '        var tv = v.tv && typeof v.tv.label === "string";',
+    '        if (!(tv ? glasshouseVolumeStyle === "dial" : glasshouseSpeaker) || v.level < 0 || (v.level === null && v.muted !== true)) return glasshouseSpeakerClear();',
     '        glasshouseSpeakerLevel = v.level === null ? -1 : Math.min(100, Math.round(v.level));',
     '        glasshouseSpeakerMuted = v.muted === true;',
     '        var bar = glasshouseCompositorBar();',
     '        if (!bar) return;',
+    '        bar.speakerLabel = tv ? v.tv.label : "HDMI ARC";',
+    '        bar.tvLevel = !!tv;',
+    '        bar.speakerMax = tv && typeof v.tv.max === "number" && isFinite(v.tv.max) && v.tv.max > 0 ? v.tv.max : 100;',
     '        bar.speakerLevel = glasshouseSpeakerLevel;',
     '        bar.speakerMuted = glasshouseSpeakerMuted;',
     '        var age = Date.now() - (typeof v.at === "number" ? v.at : 0);',
-    '        if (age >= 0 && age < ' + SPEAKER_FRESH_MS + ') bar.show(glasshouseSpeakerLevel, null, "volume", glasshouseSpeakerMuted);',
+    '        if ((!tv || (draw && v.tv.draw === true && bar.volumeBar)) && age >= 0 && age < ' + SPEAKER_FRESH_MS + ') bar.show(glasshouseSpeakerLevel, null, "volume", glasshouseSpeakerMuted);',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e + "; speaker level not drawn");',
     '    }',

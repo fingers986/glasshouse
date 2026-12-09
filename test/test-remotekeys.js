@@ -1555,6 +1555,47 @@ step(function (next) {
   }));
 });
 
+// The TV and web share both knobs. A legacy enabled ARC configuration keeps
+// Dial; an explicit choice survives toggling ARC and still reaches the filter.
+step(function (next) {
+  freshTv();
+  bar.allowed = true;
+  fs.writeFileSync(MAP, JSON.stringify({ keys: {}, speakerVolumeBar: true }), 'utf8');
+  rk.volumeOsdSettings(guard(function (legacy) {
+    assert.deepEqual(legacy, { offered: true, speakerVolumeBar: true, style: 'dial' });
+    rk.setVolumeOsdStyle('unexpected', guard(function (bad) {
+      assert.strictEqual(bad.ok, false);
+      rk.setVolumeOsdStyle('original', guard(function (original) {
+        assert.ok(original.ok, original.error);
+        assert.strictEqual(tv.keys.speakerBar, true);
+        assert.strictEqual(tv.keys.volumeOsdStyle, 'original');
+        rk.setSpeakerVolumeBar(false, guard(function (off) {
+          assert.ok(off.ok, off.error);
+          assert.strictEqual(rk.volumeDialOn(), false);
+          rk.setVolumeOsdStyle('dial', guard(function (dial) {
+            assert.ok(dial.ok, dial.error);
+            assert.strictEqual(tv.keys.speakerBar, undefined);
+            assert.strictEqual(tv.keys.volumeOsdStyle, 'dial');
+            assert.strictEqual(rk.volumeDialOn(), true);
+            rk.getRemoteKeys(guard(function (remote) {
+              assert.strictEqual(remote.volumeOsdStyle, 'dial');
+              assert.strictEqual(remote.speakerVolumeBar, false);
+              bar.allowed = false;
+              rk.volumeOsdSettings(guard(function (unsupported) {
+                assert.strictEqual(unsupported.offered, false);
+                assert.strictEqual(rk.volumeDialOn(), false);
+                fs.unlinkSync(MAP);
+                bar.allowed = true;
+                next();
+              }));
+            }));
+          }));
+        }));
+      }));
+    }));
+  }));
+});
+
 // 'No bar': the keys still change the brightness, and nothing opens or stays on the TV for them.
 step(function (next) {
   var barOpened = function (f) { return f.launched.filter(function (l) { return l.id === 'com.tvweb.inputbar'; }); };

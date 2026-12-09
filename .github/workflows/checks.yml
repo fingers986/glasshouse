@@ -2,10 +2,10 @@
 name: Checks
 
 # Branch pushes run through their PR, so a push to one runs once rather than
-# once per event. A branch without a PR can be run by hand.
+# once per event. The fork also packages the isolated TV test branch.
 on:
   push:
-    branches: [main]
+    branches: [main, test/volume-osd]
   pull_request:
   workflow_dispatch:
 
