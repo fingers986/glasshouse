@@ -27,10 +27,11 @@ var cec = {
 };
 
 var levels = [];
+var muted = [];
 var on = true;
 function start() {
-  subs = []; levels = []; on = true;
-  speakerBar.init({ cecVolume: cec, subscription: FakeSub, setLevel: function (l) { levels.push(l); }, enabled: function () { return on; } });
+  subs = []; levels = []; muted = []; on = true;
+  speakerBar.init({ cecVolume: cec, subscription: FakeSub, setLevel: function (l, m) { levels.push(l); muted.push(m); }, enabled: function () { return on; } });
   speakerBar.refresh();
 }
 function output(value) { subs[subs.length - 1].handlers.message({ returnValue: true, settings: { soundOutput: value } }); }
@@ -50,16 +51,19 @@ step('switched on, it follows the CEC log and the sound output', function () {
   assert.strictEqual(subs.length, 1, 'a second refresh starts nothing more');
 });
 
-step('a level is handed on only over ARC or eARC, and a muted one never', function () {
+step('reports are handed on only over ARC or eARC, including mute with no known level', function () {
   start();
   report(20);
   assert.deepEqual(levels, [], 'not before the output is known');
   output('external_arc');
   report(21);
   report(22, true);
+  report(null, true);
+  report(null, false);
   output('external_arc_sound_mode_sync');
   report(23);
-  assert.deepEqual(levels, [21, 23]);
+  assert.deepEqual(levels, [21, 22, null, null, 23]);
+  assert.deepEqual(muted, [false, true, true, false, false]);
 });
 
 step('leaving ARC clears the level, and nothing is handed on until ARC is back', function () {

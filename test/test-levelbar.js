@@ -234,7 +234,7 @@ step('the QML keeps the brightness looks and waits for every one of LG\'s pictur
   });
   assert.ok(/property bool nativeLook: ready && volumeBar !== null/.test(qml), 'LG\'s pictures need LG\'s volume bar too');
   assert.ok(/style === "horizontal" \? "h" : style === "vertical" \? "v" : \(nativeLook \? "lg" : "lgdrawn"\)/.test(qml), 'the look is chosen by the style and by what loaded');
-  assert.ok(/function show\(value, style, which\)/.test(qml));
+  assert.ok(/function show\(value, style, which, mute\)/.test(qml));
   assert.ok(/function giveWay\(done\)[\s\S]*?hold\.restart\(\)/.test(qml), 'giveWay keeps hold as a backstop if opened never arrives');
   assert.ok(!/\n\s*Image \{[^}]*visible: bar\.mode === "lgdrawn"/.test(qml), 'the drawn look uses no picture');
   done();
@@ -249,8 +249,8 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   });
   vm.runInContext(show, scope);
   // Node 0.10 only synchronizes sandbox writes when the call runs inside the VM.
-  function showInside(value, style, kind) {
-    scope.args = [value, style, kind];
+  function showInside(value, style, kind, mute) {
+    scope.args = [value, style, kind, mute];
     vm.runInContext('show.apply(null, args)', scope);
   }
   [null, 'lg', 'horizontal', 'vertical'].forEach(function (style) {
@@ -262,9 +262,16 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   assert.strictEqual(scope.level, 0);
   showInside(101, null, 'volume');
   assert.strictEqual(scope.level, 100);
+  showInside(-1, null, 'volume', true);
+  assert.strictEqual(scope.muted, true, 'Dial can show mute without a level');
+  showInside(26, null, 'volume', false);
+  assert.strictEqual(scope.muted, false, 'an unmuted report restores the number');
+  assert.strictEqual(scope.level, 26);
+  showInside(26, null, 'volume', true);
   [['lg', 'lg'], ['horizontal', 'h'], ['vertical', 'v']].forEach(function (pair) {
     showInside(50, pair[0]);
     assert.strictEqual(scope.mode, pair[1]);
+    assert.strictEqual(scope.muted, false, 'brightness never uses the mute icon');
   });
   scope.nativeLook = false;
   showInside(50, 'lg');
@@ -329,6 +336,7 @@ step('a speaker level is written to configd one at a time, only the latest waiti
   assert.strictEqual(writes.length, 1, 'one write at a time');
   assert.strictEqual(writes[0].level, 28);
   assert.strictEqual(typeof writes[0].at, 'number');
+  assert.strictEqual(writes[0].muted, false);
   answers[0]({ returnValue: true });
   assert.strictEqual(writes.length, 2, 'the latest level follows once the first is answered');
   assert.strictEqual(writes[1].level, 100, '29 was passed over, 150 is held to 100');
@@ -337,6 +345,10 @@ step('a speaker level is written to configd one at a time, only the latest waiti
   levelBar.setSpeakerVolume(-5);
   assert.strictEqual(writes[2].level, -1, 'below 0 clears it');
   answers[2]({ returnValue: true });
+  levelBar.setSpeakerVolume({ level: null, muted: true });
+  assert.strictEqual(writes[3].level, null, 'unknown is not converted to zero');
+  assert.strictEqual(writes[3].muted, true, 'the configd report keeps mute');
+  answers[3]({ returnValue: true });
   levelBar.init({});
   levelBar.setSpeakerVolume(10, function (r) { assert.strictEqual(r.ok, false, 'no luna, no write'); done(); });
 });
@@ -353,10 +365,10 @@ step('switched on, the filter draws a speaker level written just now, keeps an o
     applicationManager: { launch: function () { throw new Error('no app for a speaker level'); } },
     lunaCall: { subscribe: function (service, method, params, fn) { subscribed.push(JSON.parse(params).configNames); } },
     views: { starfishVolume: volumeView },
-    Qt: { createQmlObject: function () { made++; return { show: function (level, style, which) { shown.push([level, style, which]); return true; } }; } }
+    Qt: { createQmlObject: function () { made++; return { show: function (level, style, which, mute) { shown.push([level, style, which, mute]); return true; } }; } }
   });
   var key = levelBar.SPEAKER_KEY;
-  var payload = function (level, at) { var c = {}; c[key] = { level: level, at: at }; return JSON.stringify({ configs: c }); };
+  var payload = function (level, at, muted) { var c = {}; c[key] = { level: level, at: at, muted: muted }; return JSON.stringify({ configs: c }); };
   vm.runInContext(levelBar.filterShow('com.example.bar') + '\nvar value = { speakerBar: true };\n' + levelBar.filterConfig() + '\nfunction init() {\n' + levelBar.filterInit() + '\n}\ninit();', sandbox);
   assert.deepEqual(subscribed, [[key]], 'init subscribes to the speaker level');
   assert.strictEqual(made, 0, 'nothing made before a level arrives');
@@ -368,9 +380,16 @@ step('switched on, the filter draws a speaker level written just now, keeps an o
   assert.strictEqual(vm.runInContext('glasshouseOsdBar.volumeBar', sandbox), volumeBar, 'told LG\'s volume bar, whose exterior says the sound goes out over ARC');
   sandbox.p = payload(28, Date.now());
   vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
-  assert.deepEqual(shown, [[28, null, 'volume']], 'a level written just now is drawn as a volume, not a brightness style');
+  assert.deepEqual(shown, [[28, null, 'volume', false]], 'a level written just now is drawn as a volume, not a brightness style');
+  sandbox.p = payload(null, Date.now(), true);
+  vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
+  assert.deepEqual(shown[1], [-1, null, 'volume', true], 'a mute-only report still draws the Dial');
+  assert.strictEqual(vm.runInContext('glasshouseOsdBar.speakerMuted', sandbox), true);
   vm.runInContext('var value = { speakerBar: true };\n' + levelBar.filterConfig(), sandbox);
-  assert.strictEqual(vm.runInContext('glasshouseOsdBar', sandbox) !== null, true, 'clearing the keys keeps the bar while a speaker level is known');
+  assert.strictEqual(vm.runInContext('glasshouseOsdBar', sandbox) !== null, true, 'a mute-only report keeps the bar without brightness keys');
+  sandbox.p = payload(30, Date.now(), false);
+  vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
+  assert.deepEqual(shown[shown.length - 1], [30, null, 'volume', false], 'unmute draws the new confirmed level');
   var before = shown.length;
   vm.runInContext('glasshouseSpeakerChanged("not json"); glasshouseSpeakerChanged({ configs: {} });', sandbox);
   assert.strictEqual(shown.length, before, 'a bad payload draws nothing');
@@ -419,16 +438,18 @@ step('switched off or cleared, the filter forgets the level and gives LG\'s bar 
 
 step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it otherwise', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
-  assert.ok(/property bool speakerOwns: speakerLevel >= 0 && volumeBar !== null && volumeBar\.exterior === true/.test(qml));
+  assert.ok(/property bool speakerOwns: \(speakerLevel >= 0 \|\| speakerMuted\) && volumeBar !== null && volumeBar\.exterior === true/.test(qml));
   assert.ok(/onOpening: bar\.lgVolume\(false\); onOpened: bar\.lgVolume\(true\)/.test(qml), 'LG\'s volume bar goes through lgVolume');
   assert.ok(/onClosed: bar\.hideLg\(false\)/.test(qml), 'LG\'s bar gets its content back as it closes');
   var flat = qml.replace(/\n/g, ' ');
-  assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, null, "volume"\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
+  assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, null, "volume", speakerMuted\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
   assert.ok(!/volumeBar\.closeView\(\); \}\s*'?,?\s*'?\s*else show\(speakerLevel/.test(flat), 'LG\'s bar is no longer closed against its own reopening');
   assert.ok(/volumeBar\.isOpen && !lgHidden\) volumeBar\.closeView\(\)/.test(flat), 'a hidden LG bar is left to close by itself');
   assert.ok(/lgScale = volumeBar\.scale; volumeBar\.scale = 0;/.test(flat) && /else volumeBar\.scale = lgScale;/.test(flat), 'hidden by its scale, which LG\'s open animation leaves alone, and put back');
   assert.ok(/function lgVolume\(done\) \{\s*'?,?\s*'?\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(qml.replace(/\n/g, ' ')), 'without a speaker level it gives way as before');
-  assert.ok(/onOpening: bar\.giveWay\(false\); onOpened: bar\.giveWay\(true\)/.test(qml), 'LG\'s mute icon still makes it give way');
+  assert.ok(/onOpening: bar\.lgMute\(false\); onOpened: bar\.lgMute\(true\)/.test(qml), 'LG\'s own mute cue can show the ARC mute Dial');
+  assert.ok(/function lgMute\(done\) \{\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(flat), 'LG keeps its mute behaviour outside ARC');
+  assert.ok(/objectName: "glasshouseMuteIcon"[\s\S]*?visible: bar\.muted/.test(qml), 'the mute state reveals the icon');
   assert.ok(/source: bar\.img \+ "ic_speaker\.png"; visible: bar\.kind === "volume" && status === Image\.Ready/.test(qml), 'a volume shows LG\'s speaker where it loads');
   assert.ok(/visible: bar\.kind === "volume" && speakerImage\.status !== Image\.Ready/.test(qml), 'and a drawn one where it does not');
   assert.ok(/Canvas \{\s*anchors\.fill: parent\s*property real arcLevel: bar\.level/.test(qml), 'Dial draws its ring from the current level');

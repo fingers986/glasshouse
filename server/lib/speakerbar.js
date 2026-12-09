@@ -8,8 +8,7 @@
  * LG's volume bar too, but no CEC report is theirs. The sound output is
  * followed by a subscription to the settings service, and leaving ARC, or
  * switching the setting off, clears the level kept in configd, so the filter
- * gives LG's volume bar back. A muted report draws nothing: LG shows its mute
- * icon.
+ * gives LG's volume bar back. Report the mute bit independently of the level.
  *
  * Strict ES5: runs on node 0.12.
  */
@@ -19,7 +18,7 @@ var ARC_OUTPUTS = ['external_arc', 'external_arc_sound_mode_sync'];
 
 var cecVolumeLib = null;  // lib/cecvolume.js
 var SubscriptionCtor = null; // luna.Subscription
-/** @type {function(number): void} */
+/** @type {function((number|null), boolean): void} */
 var setLevelFn = function () {};
 var enabledFn = function () { return false; };
 var sub = null;
@@ -31,12 +30,12 @@ function isArc(output) {
 }
 
 function clearLevel() {
-  setLevelFn(-1);
+  setLevelFn(-1, false);
 }
 
 function onReport(r) {
-  if (!arc || r.muted) return;
-  setLevelFn(r.level);
+  if (!arc) return;
+  setLevelFn(r.level, r.muted === true);
 }
 
 function outputMessage(r) {
@@ -49,7 +48,7 @@ function outputMessage(r) {
 
 /*
  * opts.cecVolume: lib/cecvolume.js, opts.subscription: luna.Subscription,
- * opts.setLevel(level): hands a level (-1 to clear) to the filter's bar,
+ * opts.setLevel(level, muted): hands a level (null unknown, -1 to clear) and mute state to the filter's bar,
  * opts.enabled(): whether the setting is on where the bar can draw it.
  */
 function init(opts) {

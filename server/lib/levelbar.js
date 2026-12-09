@@ -28,7 +28,7 @@
  * Strict ES5: runs on node 0.12.
  */
 var STYLES = ['lg', 'horizontal', 'vertical', 'none'];
-// The configd value the server writes an external speaker's level to, { level, at }, for the filter to draw.
+// A speaker's confirmed level and mute state, { level, muted, at }, for the filter to draw.
 var SPEAKER_KEY = 'glasshouse.speakerVolume';
 // configd keeps the value across restarts: one written longer ago than this is kept as the speaker's level, not drawn.
 var SPEAKER_FRESH_MS = 4000;
@@ -104,15 +104,17 @@ function watch() {
 /*
  * An external speaker's level (a receiver or soundbar on ARC whose level the
  * TV does not follow), from lib/speakerbar.js, for the filter to draw on the
- * compositor's bar; -1 clears it, so the filter leaves LG's volume bar alone.
- * One luna-send runs at a time and only the latest level waits behind it, so
- * a held key's levels cannot queue up. cb({ ok }).
+ * compositor's bar; -1 clears it and null means the volume is unknown. Mute
+ * is independent of the level, since a receiver can report mute alone.
+ * One luna-send runs at a time and only the latest report waits. cb({ ok }).
  */
 function setSpeakerVolume(value, cb) {
   cb = cb || function () {};
-  var n = Math.round(parseFloat(value));
-  if (!lunaFn || !isFinite(n)) return cb({ ok: false });
-  speakerNext = n < 0 ? -1 : Math.min(100, n);
+  var report = value && typeof value === 'object' ? value : { level: value, muted: false };
+  var n = report.level === null ? null : Math.round(parseFloat(report.level));
+  if (!lunaFn || (n !== null && !isFinite(n))) return cb({ ok: false });
+  var level = n === null ? null : (n < 0 ? -1 : Math.min(100, n));
+  speakerNext = { level: level, muted: level !== -1 && report.muted === true };
   if (!speakerWriting) writeSpeaker();
   cb({ ok: true });
 }
@@ -120,7 +122,7 @@ function setSpeakerVolume(value, cb) {
 function writeSpeaker() {
   if (speakerNext === null) { speakerWriting = false; return; }
   var configs = {};
-  configs[SPEAKER_KEY] = { level: speakerNext, at: Date.now() };
+  configs[SPEAKER_KEY] = { level: speakerNext.level, muted: speakerNext.muted, at: Date.now() };
   speakerNext = null;
   speakerWriting = true;
   lunaFn('com.webos.service.config/setConfigs', { configs: configs }, function (r) {
@@ -227,7 +229,9 @@ var COMPOSITOR_BAR_QML = [
   '    // The external speaker\'s last level pushed (-1: none). LG\'s volume bar (not its',
   '    // view, which has no such property) is exterior while the sound goes out over ARC or optical.',
   '    property int speakerLevel: -1',
-  '    property bool speakerOwns: speakerLevel >= 0 && volumeBar !== null && volumeBar.exterior === true',
+  '    property bool speakerMuted: false',
+  '    property bool muted: false',
+  '    property bool speakerOwns: (speakerLevel >= 0 || speakerMuted) && volumeBar !== null && volumeBar.exterior === true',
   '    // Whether every picture of LG\'s bar loaded from this TV.',
   '    property bool ready: trackImage.status === Image.Ready && fillImage.status === Image.Ready && capTop.status === Image.Ready &&',
   '                         capBottom.status === Image.Ready && arrowUp.status === Image.Ready && arrowDown.status === Image.Ready',
@@ -235,8 +239,9 @@ var COMPOSITOR_BAR_QML = [
   '    property bool nativeLook: ready && volumeBar !== null',
   '    // The pill low on the screen does not meet LG\'s volume bar; the other looks are at its place.',
   '    property bool rightEdge: mode !== "h"',
-  '    function show(value, style, which) {',
+  '    function show(value, style, which, mute) {',
   '        kind = which === "volume" ? "volume" : "brightness";',
+  '        muted = kind === "volume" && mute === true;',
   '        mode = kind === "volume" ? "dial" : (style === "horizontal" ? "h" : style === "vertical" ? "v" : (nativeLook ? "lg" : "lgdrawn"));',
   '        level = Math.max(0, Math.min(100, Math.round(value)));',
   '        fade.stop();',
@@ -270,10 +275,14 @@ var COMPOSITOR_BAR_QML = [
   '    }',
   '    function lgVolume(done) {',
   '        if (!speakerOwns) { giveWay(done); return; }',
-  '        if (!done) { hideLg(true); show(speakerLevel, null, "volume"); }',
+  '        if (!done) { hideLg(true); show(speakerLevel, null, "volume", speakerMuted); }',
+  '    }',
+  '    function lgMute(done) {',
+  '        if (!speakerOwns) { giveWay(done); return; }',
+  '        if (!done) show(speakerLevel, null, "volume", true);',
   '    }',
   '    Connections { target: bar.volumeBar; ignoreUnknownSignals: true; onOpening: bar.lgVolume(false); onOpened: bar.lgVolume(true); onClosed: bar.hideLg(false) }',
-  '    Connections { target: bar.volumeMute; ignoreUnknownSignals: true; onOpening: bar.giveWay(false); onOpened: bar.giveWay(true) }',
+  '    Connections { target: bar.volumeMute; ignoreUnknownSignals: true; onOpening: bar.lgMute(false); onOpened: bar.lgMute(true) }',
   '    Timer { id: hold; interval: bar.mode === "h" || bar.mode === "v" ? 1600 : 1500; onTriggered: fade.start() }',
   '    NumberAnimation { id: fade; target: bar; property: "opacity"; to: 0; duration: 150 }',
   '    Text { id: widest; visible: false; text: "000"; font.family: bar.family; font.pixelSize: 36 * bar.s; font.weight: Font.Medium }',
@@ -504,13 +513,14 @@ var COMPOSITOR_BAR_QML = [
   '            height: width',
   '            radius: width / 2',
   '            color: "#e014161e"',
-  '            border.color: "#26ffffff"',
+  '            border.color: bar.muted ? "#80ef4444" : "#26ffffff"',
   '            border.width: Math.max(1, Math.round(6 * bar.s))',
   '            antialiasing: true',
   '        }',
   '        Canvas {',
   '            anchors.fill: parent',
   '            property real arcLevel: bar.level',
+  '            visible: !bar.muted',
   '            Behavior on arcLevel { NumberAnimation { duration: dial.visible ? 60 : 0 } }',
   '            onArcLevelChanged: if (visible) requestPaint()',
   '            onWidthChanged: if (visible) requestPaint()',
@@ -536,16 +546,38 @@ var COMPOSITOR_BAR_QML = [
   '                width: parent.width',
   '                horizontalAlignment: Text.AlignHCenter',
   '                text: bar.digits',
+  '                visible: !bar.muted',
   '                color: "white"',
   '                font.family: bar.family',
   '                font.pixelSize: Math.max(1, Math.round(34 * bar.s))',
   '                font.weight: Font.Bold',
   '            }',
+  '            Canvas {',
+  '                objectName: "glasshouseMuteIcon"',
+  '                anchors.horizontalCenter: parent.horizontalCenter',
+  '                width: 40 * bar.s',
+  '                height: width',
+  '                visible: bar.muted',
+  '                onWidthChanged: if (visible) requestPaint()',
+  '                onVisibleChanged: if (visible) requestPaint()',
+  '                onAvailableChanged: if (available && visible) requestPaint()',
+  '                onPaint: {',
+  '                    var c = getContext("2d"), u = width / 40;',
+  '                    c.clearRect(0, 0, width, height);',
+  '                    c.fillStyle = "#ef4444";',
+  '                    c.beginPath(); c.moveTo(3 * u, 15 * u); c.lineTo(10 * u, 15 * u);',
+  '                    c.lineTo(20 * u, 7 * u); c.lineTo(20 * u, 33 * u);',
+  '                    c.lineTo(10 * u, 25 * u); c.lineTo(3 * u, 25 * u); c.closePath(); c.fill();',
+  '                    c.strokeStyle = "#ef4444"; c.lineWidth = 3 * u; c.lineCap = "round";',
+  '                    c.beginPath(); c.moveTo(26 * u, 15 * u); c.lineTo(36 * u, 25 * u);',
+  '                    c.moveTo(36 * u, 15 * u); c.lineTo(26 * u, 25 * u); c.stroke();',
+  '                }',
+  '            }',
   '            Text {',
   '                width: parent.width',
   '                horizontalAlignment: Text.AlignHCenter',
-  '                text: "HDMI ARC"',
-  '                color: "#a6ffffff"',
+  '                text: bar.muted ? "MUTE" : "HDMI ARC"',
+  '                color: bar.muted ? "#ef4444" : "#a6ffffff"',
   '                font.family: bar.family',
   '                font.pixelSize: Math.max(1, Math.round(11 * bar.s))',
   '                font.weight: Font.DemiBold',
@@ -576,7 +608,7 @@ function filterConfig() {
     '        glasshouseSpeaker = value.speakerBar === true;',
     '        if (!glasshouseSpeaker) glasshouseSpeakerClear();',
     '        else if (glasshouseSpeakerLast) glasshouseSpeakerApply(glasshouseSpeakerLast);',
-    '        if (glasshouseOsd || glasshouseSpeakerLevel >= 0) glasshouseCompositorBar();',
+    '        if (glasshouseOsd || glasshouseSpeakerLevel >= 0 || glasshouseSpeakerMuted) glasshouseCompositorBar();',
     '        else glasshouseDropBar();'
   ].join('\n');
 }
@@ -602,6 +634,7 @@ function filterShow(inputBarId) {
     'var glasshouseOsdBar = null;',
     // An external speaker's last level from configd (-1: none, or cleared), used only while switched on.
     'var glasshouseSpeakerLevel = -1;',
+    'var glasshouseSpeakerMuted = false;',
     'var glasshouseSpeaker = false;',
     // The value last read, kept for the switch, whose answer may come after it.
     'var glasshouseSpeakerLast = null;',
@@ -624,6 +657,7 @@ function filterShow(inputBarId) {
     '        if (glasshouseOsdBar) {',
     '            glasshouseVolumeViews(glasshouseOsdBar, views.starfishVolume);',
     '            glasshouseOsdBar.speakerLevel = glasshouseSpeakerLevel;',
+    '            glasshouseOsdBar.speakerMuted = glasshouseSpeakerMuted;',
     '        }',
     '    } catch (e) {',
     '        glasshouseOsdBar = false;',
@@ -658,13 +692,19 @@ function filterShow(inputBarId) {
     // to give way to, and drawn now if it was written just now.
     'function glasshouseSpeakerClear() {',
     '    glasshouseSpeakerLevel = -1;',
-    '    try { if (glasshouseOsdBar) glasshouseOsdBar.speakerLevel = -1; } catch (e) {}',
+    '    glasshouseSpeakerMuted = false;',
+    '    try {',
+    '        if (!glasshouseOsdBar) return;',
+    '        glasshouseOsdBar.speakerLevel = -1;',
+    '        glasshouseOsdBar.speakerMuted = false;',
+    '        if (glasshouseOsdBar.kind === "volume") { glasshouseOsdBar.hideLg(false); glasshouseOsdBar.hide(); }',
+    '    } catch (e) {}',
     '}',
     'function glasshouseSpeakerChanged(payload) {',
     '    try {',
     '        var r = typeof payload === "string" ? JSON.parse(payload) : payload;',
     '        var v = r && r.configs && r.configs[' + JSON.stringify(SPEAKER_KEY) + '];',
-    '        if (!v || typeof v.level !== "number") return;',
+    '        if (!v || (v.level !== null && (typeof v.level !== "number" || !isFinite(v.level)))) return;',
     '        glasshouseSpeakerLast = v;',
     '        glasshouseSpeakerApply(v);',
     '    } catch (e) {',
@@ -673,13 +713,15 @@ function filterShow(inputBarId) {
     '}',
     'function glasshouseSpeakerApply(v) {',
     '    try {',
-    '        if (!glasshouseSpeaker || v.level < 0) return glasshouseSpeakerClear();',
-    '        glasshouseSpeakerLevel = Math.min(100, Math.round(v.level));',
+    '        if (!glasshouseSpeaker || v.level < 0 || (v.level === null && v.muted !== true)) return glasshouseSpeakerClear();',
+    '        glasshouseSpeakerLevel = v.level === null ? -1 : Math.min(100, Math.round(v.level));',
+    '        glasshouseSpeakerMuted = v.muted === true;',
     '        var bar = glasshouseCompositorBar();',
     '        if (!bar) return;',
     '        bar.speakerLevel = glasshouseSpeakerLevel;',
+    '        bar.speakerMuted = glasshouseSpeakerMuted;',
     '        var age = Date.now() - (typeof v.at === "number" ? v.at : 0);',
-    '        if (age >= 0 && age < ' + SPEAKER_FRESH_MS + ') bar.show(glasshouseSpeakerLevel, null, "volume");',
+    '        if (age >= 0 && age < ' + SPEAKER_FRESH_MS + ') bar.show(glasshouseSpeakerLevel, null, "volume", glasshouseSpeakerMuted);',
     '    } catch (e) {',
     '        console.warn("glasshouse keyfilter: " + e + "; speaker level not drawn");',
     '    }',
