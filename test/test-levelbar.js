@@ -227,7 +227,7 @@ step('the compositor\'s bar is only on the compositor while a Brightness key is 
   done();
 });
 
-step('the QML draws the four looks and waits for every one of LG\'s pictures', function (done) {
+step('the QML keeps the brightness looks and waits for every one of LG\'s pictures', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
   ['trackImage', 'fillImage', 'capTop', 'capBottom', 'arrowUp', 'arrowDown'].forEach(function (id) {
     assert.ok(new RegExp(id + '\\.status === Image\\.Ready').test(qml), id + ' is checked');
@@ -237,6 +237,34 @@ step('the QML draws the four looks and waits for every one of LG\'s pictures', f
   assert.ok(/function show\(value, style, which\)/.test(qml));
   assert.ok(/function giveWay\(done\)[\s\S]*?hold\.restart\(\)/.test(qml), 'giveWay keeps hold as a backstop if opened never arrives');
   assert.ok(!/\n\s*Image \{[^}]*visible: bar\.mode === "lgdrawn"/.test(qml), 'the drawn look uses no picture');
+  done();
+});
+
+step('the QML selects Dial for ARC volume without changing any brightness style', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
+  var scope = vm.createContext({
+    nativeLook: true, rightEdge: true, volumeBar: null,
+    fade: { stop: function () {} }, hold: { restart: function () {} }
+  });
+  vm.runInContext(show, scope);
+  [null, 'lg', 'horizontal', 'vertical'].forEach(function (style) {
+    scope.show(34, style, 'volume');
+    assert.strictEqual(scope.mode, 'dial', 'ARC volume does not use the brightness setting');
+    assert.strictEqual(scope.level, 34);
+  });
+  scope.show(-1, null, 'volume');
+  assert.strictEqual(scope.level, 0);
+  scope.show(101, null, 'volume');
+  assert.strictEqual(scope.level, 100);
+  [['lg', 'lg'], ['horizontal', 'h'], ['vertical', 'v']].forEach(function (pair) {
+    scope.show(50, pair[0]);
+    assert.strictEqual(scope.mode, pair[1]);
+  });
+  scope.nativeLook = false;
+  scope.show(50, 'lg');
+  assert.strictEqual(scope.mode, 'lgdrawn');
+  assert.ok(/objectName: "glasshouseSpeakerDial"\s+visible: bar\.mode === "dial"/.test(qml));
   done();
 });
 
@@ -335,7 +363,7 @@ step('switched on, the filter draws a speaker level written just now, keeps an o
   assert.strictEqual(vm.runInContext('glasshouseOsdBar.volumeBar', sandbox), volumeBar, 'told LG\'s volume bar, whose exterior says the sound goes out over ARC');
   sandbox.p = payload(28, Date.now());
   vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
-  assert.deepEqual(shown, [[28, 'lg', 'volume']], 'a level written just now is drawn as a volume');
+  assert.deepEqual(shown, [[28, null, 'volume']], 'a level written just now is drawn as a volume, not a brightness style');
   vm.runInContext('var value = { speakerBar: true };\n' + levelBar.filterConfig(), sandbox);
   assert.strictEqual(vm.runInContext('glasshouseOsdBar', sandbox) !== null, true, 'clearing the keys keeps the bar while a speaker level is known');
   var before = shown.length;
@@ -390,7 +418,7 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(/onOpening: bar\.lgVolume\(false\); onOpened: bar\.lgVolume\(true\)/.test(qml), 'LG\'s volume bar goes through lgVolume');
   assert.ok(/onClosed: bar\.hideLg\(false\)/.test(qml), 'LG\'s bar gets its content back as it closes');
   var flat = qml.replace(/\n/g, ' ');
-  assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, speakerStyle, "volume"\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
+  assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, null, "volume"\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
   assert.ok(!/volumeBar\.closeView\(\); \}\s*'?,?\s*'?\s*else show\(speakerLevel/.test(flat), 'LG\'s bar is no longer closed against its own reopening');
   assert.ok(/volumeBar\.isOpen && !lgHidden\) volumeBar\.closeView\(\)/.test(flat), 'a hidden LG bar is left to close by itself');
   assert.ok(/lgScale = volumeBar\.scale; volumeBar\.scale = 0;/.test(flat) && /else volumeBar\.scale = lgScale;/.test(flat), 'hidden by its scale, which LG\'s open animation leaves alone, and put back');
@@ -398,7 +426,7 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(/onOpening: bar\.giveWay\(false\); onOpened: bar\.giveWay\(true\)/.test(qml), 'LG\'s mute icon still makes it give way');
   assert.ok(/source: bar\.img \+ "ic_speaker\.png"; visible: bar\.kind === "volume" && status === Image\.Ready/.test(qml), 'a volume shows LG\'s speaker where it loads');
   assert.ok(/visible: bar\.kind === "volume" && speakerImage\.status !== Image\.Ready/.test(qml), 'and a drawn one where it does not');
-  assert.strictEqual((qml.match(/Canvas \{/g) || []).length, 2, 'the pill draws its speaker too');
+  assert.ok(/Canvas \{\s*anchors\.fill: parent\s*property real arcLevel: bar\.level/.test(qml), 'Dial draws its ring from the current level');
   assert.ok(!/\bcomponent \w+:/.test(qml), 'no inline component, which needs Qt 5.15');
   done();
 });
