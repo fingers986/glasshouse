@@ -502,4 +502,30 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   done();
 });
 
+step('a TV-managed Dial closes LG while hidden and ignores a late opened signal', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var methods = qml.slice(qml.indexOf('    function closeWhileHidden('), qml.indexOf('    Connections { target: bar.volumeBar'));
+  var volume = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
+  var mute = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
+  var scope = vm.createContext({
+    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false,
+    lgHidden: true, lgMuteHidden: true, volumeBar: volume, volumeMute: mute,
+    speakerOwns: false, volumeStyle: 'dial', giveWay: function () {}
+  });
+  vm.runInContext('function hideLg(hide) { lgHidden = hide; } function hideLgMute(hide) { lgMuteHidden = hide; }\n' + methods, scope);
+  vm.runInContext('finishFade(); lgVolume(true); lgMute(true);', scope);
+  assert.strictEqual(volume.closes, 1);
+  assert.strictEqual(mute.closes, 1);
+  assert.strictEqual(scope.lgHidden, true, 'volume stays hidden until closed or a new opening');
+  assert.strictEqual(scope.lgMuteHidden, true, 'so does mute');
+  vm.runInContext('lgVolume(false); lgMute(false);', scope);
+  assert.strictEqual(scope.lgHidden, false, 'a new native opening gets the volume bar back');
+  assert.strictEqual(scope.lgMuteHidden, false, 'a new mute opening gets its icon back too');
+  vm.runInContext('tvLevel = false; lgHidden = true; lgMuteHidden = true; finishFade();', scope);
+  assert.strictEqual(scope.lgHidden, false, 'ARC still uses the existing fade release');
+  assert.strictEqual(scope.lgMuteHidden, false);
+  assert.strictEqual(volume.closes, 1, 'the non-ARC close path did not run again');
+  done();
+});
+
 next();
