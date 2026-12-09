@@ -244,6 +244,7 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   var qml = levelBar.COMPOSITOR_BAR_QML;
   var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
   var scope = vm.createContext({
+    dialDisabledCue: false,
     nativeLook: true, rightEdge: true, volumeBar: null, volumeMute: null, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false,
     volumeStyle: 'dial', tvLevel: false, dialVolumeVisible: false, dialMuteOwner: false, hideLg: function () {}, hideLgMute: function () {},
     stopDialMute: function () { this.dialMuteOwner = false; },
@@ -500,7 +501,7 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(!/glasshouseMuteIcon/.test(qml), 'Dial does not draw a separate mute glyph');
   assert.ok(/source: bar\.img \+ "ic_speaker\.png"; visible: bar\.kind === "volume" && status === Image\.Ready/.test(qml), 'a volume shows LG\'s speaker where it loads');
   assert.ok(/visible: bar\.kind === "volume" && speakerImage\.status !== Image\.Ready/.test(qml), 'and a drawn one where it does not');
-  assert.ok(/property real realArcLevel: \(bar\.muted \|\| \(bar\.routeNotice && !bar\.routeLevelKnown\)\) \? 0 : Math\.min/.test(qml), 'the Dial ring resets to zero when muted');
+  assert.ok(/property real arcLevel: \(bar\.muted \|\| \(bar\.routeNotice && !bar\.routeLevelKnown\)\) \? 0 : Math\.min/.test(qml), 'the Dial ring resets to zero when muted');
   assert.ok(!/\bcomponent \w+:/.test(qml), 'no inline component, which needs Qt 5.15');
   done();
 });
@@ -511,7 +512,8 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   var volume = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var mute = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var scope = vm.createContext({
-    tvLevel: true, originalArcKeys: false, waitingForOriginalArcVolume: false, nativeArcMuted: false, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, muted: false, kind: 'volume', mode: 'dial', dialVolumeVisible: false, dialMuteOwner: false, originalMuteVisible: false, arcWaiting: false, arcFallback: { running: false }, arcMuteReply: { running: false }, originalMuteHandOff: false,
+    dialDisabledCue: false,
+    nativeRoute: '', tvLevel: true, originalArcKeys: false, waitingForOriginalArcVolume: false, nativeArcMuted: false, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, muted: false, kind: 'volume', mode: 'dial', dialVolumeVisible: false, dialMuteOwner: false, originalMuteVisible: false, arcWaiting: false, arcFallback: { running: false }, arcMuteReply: { running: false }, originalMuteHandOff: false,
     lgHidden: true, lgMuteHidden: true, volumeBar: volume, volumeMute: mute,
     speakerOwns: false, volumeStyle: 'dial', giveWay: function () {}
   });
@@ -539,6 +541,7 @@ step('Original ARC hands off on the real LG mute event without a blank frame', f
   var volume = { scale: 0.75, exterior: true, isOpen: true, closes: 0, closeView: function () { this.closes++; } };
   var mute = { scale: 0.8, isOpen: false, closes: 0, closeView: function () { this.closes++; } };
   var scope = vm.createContext({
+    dialDisabledCue: false,
     tvLevel: false, nativeAudio: {}, nativeArcMuted: false, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, originalArcKeys: false, waitingForOriginalArcVolume: false, volumeStyle: 'original', kind: 'volume', mode: 'lg', opacity: 0, muted: false, level: 0,
     nativeLook: true, rightEdge: true, dialMuteOwner: false,
     lgHidden: false, lgScale: 1, lgMuteHidden: false, lgMuteScale: 1, volumeBar: volume, volumeMute: mute,
@@ -610,6 +613,7 @@ step('an Original ARC volume key hides the placeholder before LG opens it, even 
   var methods = qml.slice(qml.indexOf('    function hideLgMute('), qml.indexOf('    Connections { target: bar.volumeBar'));
   function timer() { return { running: false, start: function () { this.running = true; }, stop: function () { this.running = false; } }; }
   var scope = vm.createContext({
+    dialDisabledCue: false,
     originalArcKeys: true, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, waitingForOriginalArcVolume: false, originalMuteHandOff: true, volumeStyle: 'original',
     tvLevel: false, speakerOwns: false, speakerLevel: -1, speakerMuted: false, nativeAudio: null, nativeArcMuted: false,
     lgHidden: false, lgScale: 1, opacity: 0, volumeBar: { exterior: true, scale: 0.75 },
@@ -635,9 +639,10 @@ step('a known ARC route hides the placeholder independently of timers or the fir
   var methods = qml.slice(qml.indexOf('    function hideLgMute('), qml.indexOf('    Connections { target: bar.volumeBar'));
   ['dial', 'original'].forEach(function (style) {
     var scope = vm.createContext({
+      dialDisabledCue: false,
       volumeStyle: style, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: true, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, nativeArcMuted: false,
       volumeBar: { scale: 0.75 }, volumeMute: null, lgHidden: false, lgScale: 1,
-      waitingForOriginalArcVolume: false, originalMuteHandOff: false, arcMuteReply: { running: false },
+      nativeRoute: '', waitingForOriginalArcVolume: false, originalMuteHandOff: false, arcMuteReply: { running: false },
       dialMuteOwner: false, tvLevel: false, kind: 'volume', mode: 'lg', hideLgMute: function () {}
     });
     vm.runInContext(methods, scope);
@@ -652,7 +657,7 @@ step('a known ARC route hides the placeholder independently of timers or the fir
 step('ARC keeps LG\'s native disabled icon only while there is no numeric OSD', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
   var method = qml.slice(qml.indexOf('    function hideLg(hide, forceRelease)'), qml.indexOf('    function closeWhileHidden('));
-  var ctx = vm.createContext({ keepArcPlaceholderHidden: true, dialRouteHoldingNative: true,
+  var ctx = vm.createContext({ volumeStyle: 'original', dialDisabledCue: false, keepArcPlaceholderHidden: true, dialRouteHoldingNative: true,
     arcConnectionIcon: false, originalArcCueHold: false, volumeBar: { scale: 0.75 }, lgHidden: false, lgScale: 1 });
   vm.runInContext(method + '\nhideLg(true);', ctx);
   assert.strictEqual(ctx.volumeBar.scale, 0, 'the ARC placeholder is suppressed by default');
@@ -664,7 +669,52 @@ step('ARC keeps LG\'s native disabled icon only while there is no numeric OSD', 
   assert.strictEqual(ctx.volumeBar.scale, 0.75, 'Original can leave the full native entrance timing alone');
   vm.runInContext('originalArcCueHold = false; hideLg(false);', ctx);
   assert.strictEqual(ctx.volumeBar.scale, 0, 'Original yields when the actual AVR level is ready');
-  assert.ok(/property bool arcConnectionIcon: \(nativeArcOutput \|\| nativeArcIntro\) && !!nativeAudio && nativeAudio\.disabled === true/.test(qml));
+  assert.ok(/property bool arcConnectionIcon: \(nativeArcOutput \|\| nativeArcIntro\) && nativeDisabledWidget/.test(qml));
+  done();
+});
+
+step('a native disabled cue overrides the Dial transition mask only while needed', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var method = qml.slice(qml.indexOf('    function hideLg(hide, forceRelease)'), qml.indexOf('    function closeWhileHidden('));
+  var clears = 0;
+  var scope = vm.createContext({
+    volumeStyle: 'dial', dialDisabledCue: false, nativeArcOutput: false, kind: 'volume', opacity: 1, routeNotice: false,
+    arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, dialRouteHoldingNative: true,
+    volumeBar: {scale: 0.75, isOpen: true}, lgHidden: false, lgScale: 1,
+    clearVolume: function () { clears++; }, readNativeDialLevel: function () { return 28; }
+  });
+  vm.runInContext(method + '\nhideLg(true);', scope);
+  assert.strictEqual(scope.volumeBar.scale, 0, 'an active transition still masks the previous numerals');
+  scope.dialDisabledCue = true;
+  vm.runInContext('updateDialDisabledCue(); hideLg(true); hideLg(true);', scope);
+  assert.strictEqual(clears, 1, 'a stale Dial is removed when LG takes over');
+  assert.strictEqual(scope.volumeBar.scale, 0.75, 'repeat volume keys cannot suppress the confirmed disabled glyph');
+  scope.dialDisabledCue = false;
+  vm.runInContext('updateDialDisabledCue();', scope);
+  assert.strictEqual(scope.volumeBar.scale, 0, 'remask before returning to an output with a number');
+  assert.ok(/!dialSelectionPending \|\| nativeRoute === dialSelectionFromRoute \|\| matchesDialRoute\(expectedDialRoute\)/.test(qml), 'the actual disabled glyph can show while the output notification is pending');
+  done();
+});
+
+step('clearing the previous Dial does not close the LG item needed for the new glyph', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var method = qml.slice(qml.indexOf('    function closeWhileHidden('), qml.indexOf('    function armArcMute('));
+  var volume = {isOpen: true, closes: 0, closeView: function () { this.closes++; }};
+  var scope = vm.createContext({
+    dialRouteHoldingNative: true, dialSelectionPending: false, dialDisabledCue: false, arcMuteReply: {running: false},
+    originalMuteHandOff: false, waitingForOriginalArcVolume: false, dialMuteOwner: false, tvLevel: true,
+    kind: 'volume', mode: 'dial', lgHidden: true, lgMuteHidden: false, volumeBar: volume,
+    hideLg: function () {}
+  });
+  vm.runInContext(method + '\nfinishFade();', scope);
+  assert.strictEqual(volume.closes, 0, 'native widget must stay open during the handoff even if Settings has not notified');
+  scope.dialRouteHoldingNative = false;
+  scope.dialDisabledCue = true;
+  vm.runInContext('finishFade();', scope);
+  assert.strictEqual(volume.closes, 0, 'the active disabled glyph is not forcibly closed');
+  scope.dialDisabledCue = false;
+  vm.runInContext('finishFade();', scope);
+  assert.strictEqual(volume.closes, 1, 'ordinary numeric Dial fades still clean up the hidden bar');
   done();
 });
 
@@ -696,8 +746,9 @@ step('a fresh receiver status after selecting ARC displays in either theme witho
 
 step('a route Dial waits for LG and paints the confirmed arc without a zero animation', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
-  var methods = qml.slice(qml.indexOf('    function showDialOutput('), qml.indexOf('    function dialVolumeIntent('));
+  var methods = qml.slice(qml.indexOf('    function dialOutputName('), qml.indexOf('    function dialVolumeIntent('));
   var reveals = 0, scope = vm.createContext({
+    dialDisabledCue: false,
     Date: Date, nativeRoute: 'tv_speaker', nativeArcOutput: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteNames: { tv_speaker: 'TV SPEAKER' },
     level: 68, opacity: 1, routeNotice: false, routeRevealPending: false, routeLevelKnown: false,
     volumeBar: { volumeBarVisible: true }, nativeAudio: { volume: -1, volumeMax: 100 },
@@ -711,8 +762,90 @@ step('a route Dial waits for LG and paints the confirmed arc without a zero anim
   assert.strictEqual(scope.level, 28, 'level is ready before revealing');
   assert.strictEqual(scope.opacity, 1);
   assert.strictEqual(reveals, 1);
-  assert.ok(/property real arcLevel: bar\.routeNotice \? realArcLevel : animatedArcLevel/.test(qml), 'route notices bypass the animation');
+  assert.ok(!/Behavior on .*ArcLevel|animatedArcLevel/.test(qml), 'every route draws the actual ring size without a transition');
   assert.ok(/visible: !bar\.routeNotice \|\| bar\.routeLevelKnown/.test(qml), 'unreadable outputs show just the label');
+  done();
+});
+
+step('Dial uses each native volume event at once without accepting an ARC placeholder', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var methods = qml.slice(qml.indexOf('    function dialOutputName('), qml.indexOf('    function dialVolumeIntent('));
+  var shown = [], syncs = 0, hidden = 0;
+  var scope = vm.createContext({
+    nativeRoute: 'tv_speaker', volumeStyle: 'dial', dialSelectionPending: false, dialRouteBlocked: false,
+    routeNotice: false, nativeVolumeView: { available: true }, nativeArcOutput: false, nativeVolumeCause: '',
+    volumeBar: {volumeBarVisible: true}, nativeAudio: {volume: 0, volumeMax: 100, muted: false, disabled: false},
+    dialVolumeVisible: false, dialRouteUserVolume: false, nativeDialLevelRoute: '',
+    show: function (level, style, which, muted) { shown.push([level, which, muted]); return true; },
+    routeLevelSync: { restart: function () { syncs++; } },
+    hideLg: function () { hidden++; }
+  });
+  vm.runInContext(methods + '\nnativeDialVolumeUpdated();', scope);
+  assert.deepEqual(shown, [], 'initial idle update never opens the popup');
+  scope.nativeVolumeCause = 'volumeUp';
+  [20, 21, 22, 23].forEach(function (level) {
+    scope.nativeAudio.volume = level;
+    vm.runInContext('nativeDialVolumeUpdated();', scope);
+  });
+  assert.deepEqual(shown.map(function (v) { return v[0]; }), [20, 21, 22, 23], 'every event is displayed synchronously');
+  assert.strictEqual(scope.speakerLabel, 'TV');
+  assert.strictEqual(hidden, 4);
+  assert.strictEqual(syncs, 0, 'stable volume does not wait on the handoff timer');
+  assert.strictEqual(vm.runInContext('ownsNativeDialLevel()', scope), true);
+  scope.dialSelectionPending = true;
+  vm.runInContext('nativeDialVolumeUpdated();', scope);
+  scope.dialSelectionPending = false;
+  scope.routeNotice = true;
+  scope.nativeVolumeCause = '';
+  vm.runInContext('nativeDialVolumeUpdated();', scope);
+  assert.strictEqual(syncs, 1, 'a normal route change retains its first-frame rules');
+  scope.routeNotice = false;
+  scope.nativeRoute = 'external_arc';
+  scope.nativeArcOutput = true;
+  scope.volumeBar.isOpen = true;
+  vm.runInContext('nativeDialVolumeUpdated();', scope);
+  scope.nativeArcOutput = false;
+  scope.nativeRoute = 'external_optical';
+  scope.volumeBar.volumeBarVisible = false;
+  vm.runInContext('nativeDialVolumeUpdated();', scope);
+  assert.strictEqual(shown.length, 4, 'no stale or unsupported native number is drawn');
+  assert.strictEqual(vm.runInContext('ownsNativeDialLevel()', scope), false);
+  done();
+});
+
+step('late server numeric samples do not turn back a Dial that is drawing direct', function (done) {
+  var now = Date.now(), shown = [], cleared = 0, owns = true;
+  var view = {children: []}; view.parent = {children: [view]};
+  var bar = {
+    nativeRoute: 'tv_speaker', nativeArcOutput: false, volumeBar: {}, nativeAudio: {muted: false},
+    ownsNativeDialLevel: function () { return owns; },
+    show: function (level, _, kind, muted) { shown.push([level, muted]); },
+    hideLg: function () { cleared++; }
+  };
+  var ctx = vm.createContext({Date: Date, views: {starfishVolume: view}, Qt: {
+    createQmlObject: function (_, owner, name) { return name === 'glasshouseNativeAudio' ? null : bar; }
+  }});
+  vm.runInContext(levelBar.filterShow('test') + '\nvar value={volumeOsdStyle:"dial"};\n' + levelBar.filterConfig(), ctx);
+  function deliver(report) {
+    var configs = {}; configs[levelBar.SPEAKER_KEY] = report;
+    ctx.msg = {configs: configs};
+    vm.runInContext('glasshouseSpeakerChanged(msg);', ctx);
+  }
+  function local(level, muted) {
+    deliver({level: level, muted: muted, at: now, tv: {label:'TV', output:'tv_speaker', draw:true}});
+  }
+  local(20, false);
+  local(20, true);
+  deliver({level:-1, at:now});
+  assert.deepEqual(shown, [], 'late numbers and stale mute cannot overwrite direct audio');
+  assert.strictEqual(cleared, 0, 'the backup path cannot clear a verified display');
+  bar.nativeAudio.muted = true;
+  local(24, true);
+  assert.deepEqual(shown, [[24, true]], 'a confirmed mute can use the existing path');
+  bar.nativeAudio.muted = false;
+  owns = false;
+  local(26, false);
+  assert.deepEqual(shown, [[24, true], [26, false]], 'fallback stays available when native audio is not usable');
   done();
 });
 
@@ -774,6 +907,7 @@ step('one Dial owns a mute until unmute, on ARC or a TV-managed output', functio
     var volume = { scale: 0.75, isOpen: false, closeView: function () {} };
     var mute = { scale: 0.8, isOpen: true, closes: 0, closeView: function () { this.closes++; } };
     var scope = vm.createContext({
+      dialDisabledCue: false,
       tvLevel: local, dialRouteBlocked: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteHoldingNative: false, arcConnectionIcon: false, originalArcCueHold: false, keepArcPlaceholderHidden: false, originalArcKeys: false, waitingForOriginalArcVolume: false, kind: 'volume', mode: 'lg', muted: false, level: 24,
       volumeStyle: 'dial', opacity: 0, nativeLook: true, rightEdge: true,
       speakerOwns: !local, speakerLevel: 24, speakerMuted: true, arcWaiting: false,
