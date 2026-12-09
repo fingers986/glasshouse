@@ -246,7 +246,7 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   var scope = vm.createContext({
     nativeLook: true, rightEdge: true, volumeBar: null, volumeMute: null,
     volumeStyle: 'dial', tvLevel: false, dialVolumeVisible: false, hideLgMute: function () {},
-    arcMuteReply: { running: false, stop: function () {} },
+    arcMuteReply: { running: false, stop: function () {} }, stopArcMute: function () {},
     fade: { stop: function () {} }, hold: { restart: function () {} }
   });
   vm.runInContext(show, scope);
@@ -541,11 +541,14 @@ step('original ARC draws its own confirmed mute without requiring an LG mute vie
     arcWaiting: false, arcKeyTicket: { stop: function () {} },
     arcFallback: { running: true, stop: function () { this.running = false; } }, arcMuteReply: timer, arcMuteExpected: false,
     clears: 0, speakerOwns: true, speakerMuted: false, speakerLevel: 24, originalMuteVisible: false,
-    giveWay: function () {}, fade: { stop: function () {} }, hold: { restart: function () {} }
+    arcMuteNativeSeen: false, arcMuteWaitExpired: false, arcMuteNativeFallback: false, arcMuteHeldDisplay: false, arcMuteShownFromNative: false,
+    giveWay: function () {}, fade: { stop: function () {} }, hold: { stop: function () {}, restart: function () {} }
   });
   vm.runInContext('function clearVolume() { opacity = 0; clears++; finishFade(); } function hideLg(h) { lgHidden = h; } function hideLgMute(h) { lgMuteHidden = h; }\n' + methods + '\n' + show, scope);
-  vm.runInContext('armArcMute(); lgVolume(false); show(24, null, "volume", false);', scope);
-  assert.strictEqual(scope.opacity, 0, 'pressed mute suppresses a stale numeric popup, even with an old reply');
+  vm.runInContext('armArcMute(true); lgVolume(false); show(24, null, "volume", false);', scope);
+  assert.strictEqual(scope.opacity, 1, 'keep a visible volume bar until mute is confirmed');
+  assert.strictEqual(scope.mode, 'lg', 'a stale reply does not replace the existing display');
+  assert.strictEqual(scope.clears, 0, 'there is no blank frame between level and mute');
   assert.strictEqual(volume.closes, 0, 'we do not close LG volume while waiting for mute');
   assert.strictEqual(timer.running, true);
   assert.strictEqual(scope.arcFallback.running, false, 'mute cancels any remaining first-volume fallback');
@@ -562,6 +565,54 @@ step('original ARC draws its own confirmed mute without requiring an LG mute vie
   vm.runInContext('show(24, null, "volume", true);', scope);
   assert.strictEqual(scope.mode, 'lgmute');
   assert.strictEqual(scope.opacity, 1);
+  done();
+});
+
+step('only one ARC mute popup is used, whether LG or the CEC badge wins', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var methods = qml.slice(qml.indexOf('    function hideLgMute('), qml.indexOf('    Connections { target: bar.volumeBar'));
+  var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
+  function fixture(withMute) {
+    var timer = { running: false, start: function () { this.running = true; }, stop: function () { this.running = false; } };
+    var nativeMute = withMute ? { scale: 0.8, isOpen: false } : null;
+    var scope = vm.createContext({
+      tvLevel: false, volumeStyle: 'original', kind: 'volume', mode: 'lg', opacity: 0,
+      lgHidden: false, lgMuteHidden: false, lgScale: 1, lgMuteScale: 1, volumeBar: null, volumeMute: nativeMute,
+      arcWaiting: false, arcKeyTicket: { stop: function () {} },
+      arcFallback: { running: false, stop: function () {} }, arcMuteReply: timer, arcMuteExpected: false,
+      arcMuteNativeSeen: false, arcMuteWaitExpired: false, arcMuteNativeFallback: false, arcMuteHeldDisplay: false, arcMuteShownFromNative: false,
+      speakerOwns: true, speakerMuted: false, speakerLevel: 24, originalMuteVisible: false,
+      giveWay: function () {}, fade: { stop: function () {} }, hold: { stop: function () {}, restart: function () {} }
+    });
+    vm.runInContext('function clearVolume() { opacity = 0; finishFade(); }\n' + methods + '\n' + show, scope);
+    return { scope: scope, nativeMute: nativeMute };
+  }
+  var early = fixture(true);
+  vm.runInContext('armArcMute(true); volumeMute.isOpen = true; lgMute(false);', early.scope);
+  assert.strictEqual(early.nativeMute.scale, 0, 'LG cannot flash first during the CEC wait');
+  assert.strictEqual(early.scope.mode, 'lgmute', 'an actual LG mute-opening event shows our icon immediately');
+  assert.strictEqual(early.scope.opacity, 1, 'no blank while waiting for a receiver reply');
+  vm.runInContext('volumeMute.scale = 0.8; lgMute(true); show(24, null, "volume", false);', early.scope);
+  assert.strictEqual(early.scope.mode, 'lgmute', 'an old unmuted CEC report cannot erase the icon');
+  assert.strictEqual(early.nativeMute.scale, 0, 'a native opened animation cannot bring the first badge back');
+  vm.runInContext('speakerMuted = true; show(24, null, "volume", true);', early.scope);
+  assert.strictEqual(early.scope.mode, 'lgmute', 'CEC confirms the existing Glasshouse badge instead of redrawing it');
+  vm.runInContext('opacity = 0; finishFade();', early.scope);
+  assert.strictEqual(early.nativeMute.scale, 0, 'the fading Glasshouse badge does not reveal a second one');
+  vm.runInContext('volumeMute.isOpen = false; lgMuteClosed();', early.scope);
+  assert.strictEqual(early.nativeMute.scale, 0.8, 'native scale is restored on close');
+
+  var slow = fixture(true);
+  vm.runInContext('opacity = 1; armArcMute(true); volumeMute.isOpen = true; arcMuteReply.stop(); finishArcMuteWait();', slow.scope);
+  assert.strictEqual(slow.nativeMute.scale, 0.8, 'show the LG badge if the real report did not arrive in time');
+  assert.strictEqual(slow.scope.opacity, 0, 'the old volume is cleared at the handoff, not before it');
+  vm.runInContext('speakerMuted = true; show(24, null, "volume", true);', slow.scope);
+  assert.strictEqual(slow.scope.opacity, 0, 'do not replace the native fallback with a second badge');
+
+  var noNative = fixture(false);
+  vm.runInContext('armArcMute(true); arcMuteReply.stop(); finishArcMuteWait(); speakerMuted = true; show(24, null, "volume", true);', noNative.scope);
+  assert.strictEqual(noNative.scope.mode, 'lgmute', 'a late confirmation still shows the sole badge if LG never opened');
+  assert.strictEqual(noNative.scope.opacity, 1);
   done();
 });
 
