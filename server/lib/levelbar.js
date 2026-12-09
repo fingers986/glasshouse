@@ -200,6 +200,38 @@ function drawnSpeaker(indent, width, color, visible) {
   ].map(function (line) { return indent + line; });
 }
 
+/*
+ * The mute icon path is from CleanYourTV's getVolIcon(true):
+ * https://github.com/fingers986/cleanyourtv-WebOS/blob/09ea8e78c56d6ff80ced04e836c8211c4521fd38/notify/app/index.html#L429-L432
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 cleanyourtv-WebOS contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ *
+ * ---
+ *
+ * The Outfit typeface in launcher/app/src/main/res/font/outfit.ttf is copyright
+ * The Outfit Project Authors and licensed under the SIL Open Font License 1.1,
+ * see launcher/FONT-LICENSE-OFL.txt.
+ */
 var COMPOSITOR_BAR_QML = [
   'import QtQuick 2.4',
   'import QtGraphicalEffects 1.0',
@@ -562,15 +594,14 @@ var COMPOSITOR_BAR_QML = [
   '                onVisibleChanged: if (visible) requestPaint()',
   '                onAvailableChanged: if (available && visible) requestPaint()',
   '                onPaint: {',
-  '                    var c = getContext("2d"), u = width / 40;',
+  '                    var c = getContext("2d"), u = width / 24;',
   '                    c.clearRect(0, 0, width, height);',
+  '                    c.save();',
+  '                    c.scale(u, u);',
   '                    c.fillStyle = "#ef4444";',
-  '                    c.beginPath(); c.moveTo(3 * u, 15 * u); c.lineTo(10 * u, 15 * u);',
-  '                    c.lineTo(20 * u, 7 * u); c.lineTo(20 * u, 33 * u);',
-  '                    c.lineTo(10 * u, 25 * u); c.lineTo(3 * u, 25 * u); c.closePath(); c.fill();',
-  '                    c.strokeStyle = "#ef4444"; c.lineWidth = 3 * u; c.lineCap = "round";',
-  '                    c.beginPath(); c.moveTo(26 * u, 15 * u); c.lineTo(36 * u, 25 * u);',
-  '                    c.moveTo(36 * u, 15 * u); c.lineTo(26 * u, 25 * u); c.stroke();',
+  '                    c.path = "M3.63 3.63a1 1 0 0 0 0 1.41l3.58 3.58L7 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3l4 3.33A1 1 0 0 0 12.67 17.5l2.45 2.45a1 1 0 0 0 1.41-1.41L5.05 3.63a1 1 0 0 0-1.42 0zM12 5.33l-2.4 2 5.07 5.07c.21-.77.33-1.58.33-2.4a6 6 0 0 0-3-5.2v.53zM18.8 8.4A9.95 9.95 0 0 1 20 12c0 1.7-.43 3.3-1.2 4.7l1.45 1.45A11.93 11.93 0 0 0 22 12c0-2.8-1-5.37-2.67-7.4l-1.43 1.43c.31.75.55 1.55.7 2.37h.2z";',
+  '                    c.fill();',
+  '                    c.restore();',
   '                }',
   '            }',
   '            Text {',
