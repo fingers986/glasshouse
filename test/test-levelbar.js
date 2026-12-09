@@ -508,7 +508,7 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   var volume = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var mute = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var scope = vm.createContext({
-    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false,
+    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false, closingForOriginalMute: false,
     lgHidden: true, lgMuteHidden: true, volumeBar: volume, volumeMute: mute,
     speakerOwns: false, volumeStyle: 'dial', giveWay: function () {}
   });
@@ -525,6 +525,30 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   assert.strictEqual(scope.lgHidden, false, 'ARC still uses the existing fade release');
   assert.strictEqual(scope.lgMuteHidden, false);
   assert.strictEqual(volume.closes, 1, 'the non-ARC close path did not run again');
+  done();
+});
+
+step('original ARC volume yields immediately to LG mute, without waiting for opened', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var methods = qml.slice(qml.indexOf('    function closeWhileHidden('), qml.indexOf('    Connections { target: bar.volumeBar'));
+  var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
+  var volume = { isOpen: true, closes: 0, closeView: function () { this.isOpen = false; this.closes++; } };
+  var scope = vm.createContext({
+    tvLevel: false, volumeStyle: 'original', kind: 'volume', mode: 'lg', opacity: 1,
+    lgHidden: true, lgMuteHidden: false, closingForOriginalMute: false, volumeBar: volume,
+    clears: 0, speakerOwns: true, speakerMuted: false, speakerLevel: 24, giveWay: function () {}
+  });
+  vm.runInContext('function clearVolume() { opacity = 0; clears++; finishFade(); } function hideLg(h) { lgHidden = h; } function hideLgMute(h) { lgMuteHidden = h; }\n' + methods + '\n' + show, scope);
+  vm.runInContext('lgMute(false); lgVolume(true);', scope);
+  assert.strictEqual(scope.opacity, 0, 'first native opening clears our overlay synchronously');
+  assert.strictEqual(scope.lgMuteHidden, false, 'LG mute itself is never hidden in original mode');
+  assert.strictEqual(scope.lgHidden, true, 'the old stock volume cannot pop through at mute');
+  assert.strictEqual(volume.closes, 1);
+  vm.runInContext('opacity = 1; volumeBar.isOpen = true; closingForOriginalMute = false; show(24, null, "volume", true);', scope);
+  assert.strictEqual(scope.clears, 2, 'a confirmed CEC mute also yields before native animation');
+  assert.strictEqual(volume.closes, 2);
+  vm.runInContext('opacity = 1; kind = "brightness"; show(24, null, "volume", true); lgMute(false);', scope);
+  assert.strictEqual(scope.clears, 2, 'a mute event never clears the brightness overlay');
   done();
 });
 
