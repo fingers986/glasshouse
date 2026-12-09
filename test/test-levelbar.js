@@ -282,8 +282,12 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
 
 step('the bar is drawn once for each level and no app is opened', function (done) {
   var launched = [], made = [], shown = [], destroyed = 0, ready = true;
-  var old = { objectName: levelBar.COMPOSITOR_BAR, destroy: function () { destroyed++; } };
-  var volumeBar = { restartClosingTimer: function () {}, closeView: function () {} };
+  var volumeBar = { scale: 0, restartClosingTimer: function () {}, closeView: function () {} };
+  var old = {
+    objectName: levelBar.COMPOSITOR_BAR, volumeBar: volumeBar, lgHidden: true,
+    hideLg: function (hide) { if (!hide) this.volumeBar.scale = 0.75; this.lgHidden = hide; },
+    destroy: function () { assert.strictEqual(volumeBar.scale, 0.75); destroyed++; }
+  };
   var volumeMute = { moveDirection: 'down', closeView: function () {} };
   var volumeView = { children: [{ children: [volumeMute] }, volumeBar] };
   var host = { children: [volumeView, old] };
@@ -317,6 +321,27 @@ step('the bar is drawn once for each level and no app is opened', function (done
   ready = false; made.length = 0; shown.length = 0;
   vm.runInNewContext(code, sandbox);
   assert.deepEqual(launched, [60, 80], 'the app, once for each press');
+  done();
+});
+
+step('an inactive filter restores the native volume bar even after the previous Dial item disappeared', function (done) {
+  var volumeBar = { scale: 0, restartClosingTimer: function () {}, closeView: function () {} };
+  var volumeView = { children: [volumeBar] };
+  var orphan = { objectName: levelBar.COMPOSITOR_BAR, destroyed: false, volumeBar: volumeBar, lgHidden: true,
+    hideLg: function () { this.lgHidden = false; }, destroy: function () { this.destroyed = true; } };
+  volumeView.parent = { children: [volumeView, orphan] };
+  var sandbox = vm.createContext({ views: { starfishVolume: volumeView } });
+  var code = levelBar.filterShow('com.example.bar') + '\nvar value = {};\n' + levelBar.filterConfig();
+  vm.runInContext(code, sandbox);
+  assert.strictEqual(orphan.destroyed, true, 'a disabled fresh filter retires the old Dial');
+  assert.strictEqual(volumeBar.scale, 1, 'an old filter that saved zero is repaired');
+  volumeView.parent.children.pop();
+  volumeBar.scale = 0;
+  vm.runInContext('glasshouseDropBar()', sandbox);
+  assert.strictEqual(volumeBar.scale, 1, 'the native bar is repaired even without an orphan to restore it');
+  volumeBar.scale = 0.75;
+  vm.runInContext('glasshouseDropBar()', sandbox);
+  assert.strictEqual(volumeBar.scale, 0.75, 'a legitimate nonzero scale is untouched');
   done();
 });
 
@@ -398,7 +423,7 @@ step('switched on, the filter draws a speaker level written just now, keeps an o
 
 step('switched off or cleared, the filter forgets the level and gives LG\'s bar back; a level read before the switch is used once it is on', function (done) {
   var made = [];
-  var volumeBar = { restartClosingTimer: function () {}, closeView: function () {} };
+  var volumeBar = { scale: 1, restartClosingTimer: function () {}, closeView: function () {} };
   var volumeView = { children: [volumeBar] };
   volumeView.parent = { children: [volumeView] };
   var sandbox = vm.createContext({
@@ -407,8 +432,11 @@ step('switched off or cleared, the filter forgets the level and gives LG\'s bar 
     lunaCall: { subscribe: function () {} },
     views: { starfishVolume: volumeView },
     Qt: { createQmlObject: function () {
-      var bar = { hidden: 0, destroyed: 0, speakerLevel: -1, show: function () { return true; },
-        hideLg: function (h) { if (!h) bar.hidden++; }, destroy: function () { bar.destroyed++; } };
+      var bar = { hidden: 0, lgHidden: false, destroyed: 0, speakerLevel: -1, show: function () { return true; },
+        hideLg: function (h) {
+          if (!h && bar.lgHidden) { bar.hidden++; volumeBar.scale = 1; }
+          bar.lgHidden = h;
+        }, destroy: function () { bar.destroyed++; } };
       made.push(bar);
       return bar;
     } }
@@ -423,15 +451,22 @@ step('switched off or cleared, the filter forgets the level and gives LG\'s bar 
   vm.runInContext(config({ speakerBar: true }), sandbox);
   assert.strictEqual(made.length, 1, 'the level read before the switch is used once it is on');
   assert.strictEqual(made[0].speakerLevel, 30);
+  made[0].kind = 'brightness';
+  made[0].lgHidden = true;
+  volumeBar.scale = 0;
   sandbox.p = payload(-1, Date.now());
   vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
   assert.strictEqual(made[0].speakerLevel, -1, 'a cleared level (sound no longer over ARC) gives LG\'s bar back');
+  assert.strictEqual(volumeBar.scale, 1, 'leaving ARC restores LG even while brightness is showing');
   assert.strictEqual(vm.runInContext('glasshouseSpeakerLevel', sandbox), -1);
   sandbox.p = payload(31, Date.now());
   vm.runInContext('glasshouseSpeakerChanged(p);', sandbox);
+  made[0].lgHidden = true;
+  volumeBar.scale = 0;
   vm.runInContext(config({}), sandbox);
   assert.strictEqual(made[0].speakerLevel, -1, 'switched off, the level is forgotten');
-  assert.strictEqual(made[0].hidden, 1, 'and LG\'s bar is given its size back before this one is taken off');
+  assert.strictEqual(made[0].hidden, 2, 'both leaving ARC and disabling Dial restore the native bar');
+  assert.strictEqual(volumeBar.scale, 1, 'the native bar stays visible once Dial is disabled');
   assert.strictEqual(made[0].destroyed, 1);
   done();
 });
@@ -445,8 +480,10 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, null, "volume", speakerMuted\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
   assert.ok(!/volumeBar\.closeView\(\); \}\s*'?,?\s*'?\s*else show\(speakerLevel/.test(flat), 'LG\'s bar is no longer closed against its own reopening');
   assert.ok(/volumeBar\.isOpen && !lgHidden\) volumeBar\.closeView\(\)/.test(flat), 'a hidden LG bar is left to close by itself');
-  assert.ok(/lgScale = volumeBar\.scale; volumeBar\.scale = 0;/.test(flat) && /else volumeBar\.scale = lgScale;/.test(flat), 'hidden by its scale, which LG\'s open animation leaves alone, and put back');
-  assert.ok(/function lgVolume\(done\) \{\s*'?,?\s*'?\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(qml.replace(/\n/g, ' ')), 'without a speaker level it gives way as before');
+  assert.ok(/lgScale = volumeBar\.scale === 0 \? 1 : volumeBar\.scale; volumeBar\.scale = 0;/.test(flat) && /else volumeBar\.scale = lgScale;/.test(flat), 'hides by scale and never saves a stranded zero as the original');
+  assert.ok(/function lgVolume\(done\) \{\s*if \(!speakerOwns\) \{ hideLg\(false\); giveWay\(done\); return; \}/.test(flat), 'when ARC does not own it, opening the native bar also restores it');
+  assert.ok(/onSpeakerOwnsChanged: if \(!speakerOwns\) hideLg\(false\)/.test(qml), 'releases on an output change before the next volume event');
+  assert.ok(/Component\.onDestruction: hideLg\(false\)/.test(qml), 'teardown explicitly releases native UI');
   assert.ok(/onOpening: bar\.lgMute\(false\); onOpened: bar\.lgMute\(true\)/.test(qml), 'LG\'s own mute cue can show the ARC mute Dial');
   assert.ok(/function lgMute\(done\) \{\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(flat), 'LG keeps its mute behaviour outside ARC');
   assert.ok(/text: bar\.muted \? "MUTE" : bar\.digits/.test(qml), 'mute replaces the number with the MUTE label');
