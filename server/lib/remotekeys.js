@@ -1205,6 +1205,7 @@ function filterSource() {
     '        }',
     '        if (!glasshouseKeyIds.hasOwnProperty(key)) {',
     '            if (pressed && (key === Qt.Key_VolumeUp || key === Qt.Key_VolumeDown)) glasshouseArmArcVolume();',
+    '            if (pressed && !autoRepeat && key === Qt.Key_VolumeMute) glasshouseArmArcMute();',
     '            return KeyPolicy.NextPolicy;',
     '        }',
     '        var id = glasshouseKeyIds[key];',

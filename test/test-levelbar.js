@@ -246,6 +246,7 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   var scope = vm.createContext({
     nativeLook: true, rightEdge: true, volumeBar: null, volumeMute: null,
     volumeStyle: 'dial', tvLevel: false, dialVolumeVisible: false, hideLgMute: function () {},
+    arcMuteReply: { running: false, stop: function () {} },
     fade: { stop: function () {} }, hold: { restart: function () {} }
   });
   vm.runInContext(show, scope);
@@ -508,7 +509,7 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   var volume = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var mute = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var scope = vm.createContext({
-    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false, closingForOriginalMute: false, arcWaiting: false, arcFallback: { running: false },
+    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false, originalMuteVisible: false, arcWaiting: false, arcFallback: { running: false }, arcMuteReply: { running: false },
     lgHidden: true, lgMuteHidden: true, volumeBar: volume, volumeMute: mute,
     speakerOwns: false, volumeStyle: 'dial', giveWay: function () {}
   });
@@ -528,27 +529,39 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   done();
 });
 
-step('original ARC volume yields immediately to LG mute, without waiting for opened', function (done) {
+step('original ARC draws its own confirmed mute without requiring an LG mute view', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
   var methods = qml.slice(qml.indexOf('    function closeWhileHidden('), qml.indexOf('    Connections { target: bar.volumeBar'));
   var show = qml.slice(qml.indexOf('    function show('), qml.indexOf('    function hide('));
-  var volume = { isOpen: true, closes: 0, closeView: function () { this.isOpen = false; this.closes++; } };
+  var timer = { running: false, start: function () { this.running = true; }, stop: function () { this.running = false; } };
+  var volume = { exterior: true, isOpen: true, closes: 0, closeView: function () { this.isOpen = false; this.closes++; } };
   var scope = vm.createContext({
     tvLevel: false, volumeStyle: 'original', kind: 'volume', mode: 'lg', opacity: 1,
-    lgHidden: true, lgMuteHidden: false, closingForOriginalMute: false, volumeBar: volume, arcWaiting: false, arcFallback: { running: false },
-    clears: 0, speakerOwns: true, speakerMuted: false, speakerLevel: 24, giveWay: function () {}
+    lgHidden: true, lgMuteHidden: false, volumeBar: volume, volumeMute: null,
+    arcWaiting: false, arcKeyTicket: { stop: function () {} },
+    arcFallback: { running: true, stop: function () { this.running = false; } }, arcMuteReply: timer, arcMuteExpected: false,
+    clears: 0, speakerOwns: true, speakerMuted: false, speakerLevel: 24, originalMuteVisible: false,
+    giveWay: function () {}, fade: { stop: function () {} }, hold: { restart: function () {} }
   });
   vm.runInContext('function clearVolume() { opacity = 0; clears++; finishFade(); } function hideLg(h) { lgHidden = h; } function hideLgMute(h) { lgMuteHidden = h; }\n' + methods + '\n' + show, scope);
-  vm.runInContext('lgMute(false); lgVolume(true);', scope);
-  assert.strictEqual(scope.opacity, 0, 'first native opening clears our overlay synchronously');
-  assert.strictEqual(scope.lgMuteHidden, false, 'LG mute itself is never hidden in original mode');
-  assert.strictEqual(scope.lgHidden, true, 'the old stock volume cannot pop through at mute');
-  assert.strictEqual(volume.closes, 1);
-  vm.runInContext('opacity = 1; volumeBar.isOpen = true; closingForOriginalMute = false; show(24, null, "volume", true);', scope);
-  assert.strictEqual(scope.clears, 2, 'a confirmed CEC mute also yields before native animation');
-  assert.strictEqual(volume.closes, 2);
-  vm.runInContext('opacity = 1; kind = "brightness"; show(24, null, "volume", true); lgMute(false);', scope);
-  assert.strictEqual(scope.clears, 2, 'a mute event never clears the brightness overlay');
+  vm.runInContext('armArcMute(); lgVolume(false); show(24, null, "volume", false);', scope);
+  assert.strictEqual(scope.opacity, 0, 'pressed mute suppresses a stale numeric popup, even with an old reply');
+  assert.strictEqual(volume.closes, 0, 'we do not close LG volume while waiting for mute');
+  assert.strictEqual(timer.running, true);
+  assert.strictEqual(scope.arcFallback.running, false, 'mute cancels any remaining first-volume fallback');
+  vm.runInContext('show(-1, null, "volume", true);', scope);
+  assert.strictEqual(scope.mode, 'lgmute', 'confirmed mute alone selects the standalone badge');
+  assert.strictEqual(scope.opacity, 1);
+  assert.strictEqual(scope.muted, true);
+  assert.strictEqual(timer.running, false);
+  assert.strictEqual(volume.closes, 0, 'still does not depend on closing LG volume');
+  assert.ok(/objectName: "glasshouseOriginalMute"\s+visible: bar.mode === "lgmute"/.test(qml));
+  vm.runInContext('stopArcMute(); opacity = 0; mode = "lg"; lgHidden = false; speakerMuted = false; armArcMute(); lgVolume(false);', scope);
+  assert.strictEqual(scope.lgHidden, true, 'a mute pressed after the dial has gone does not reveal a volume bar');
+  assert.strictEqual(scope.opacity, 0);
+  vm.runInContext('show(24, null, "volume", true);', scope);
+  assert.strictEqual(scope.mode, 'lgmute');
+  assert.strictEqual(scope.opacity, 1);
   done();
 });
 
