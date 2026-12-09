@@ -44,7 +44,7 @@ var sub = null;
 var level = -1;              // -1: not known
 var idleTimer = null;
 var styleCache = { value: 'lg', at: 0 };
-/** @type {{level: (number|null), muted: boolean, tv?: {label: string, draw: boolean, max?: number}}|null} */
+/** @type {{level: (number|null), muted: boolean, waitArc?: boolean, tv?: {label: string, draw: boolean, max?: number}}|null} */
 var speakerNext = null;      // the level waiting to be written, null: none
 var speakerWriting = false;
 
@@ -116,6 +116,7 @@ function setSpeakerVolume(value, cb) {
   if (!lunaFn || (n !== null && !isFinite(n))) return cb({ ok: false });
   var level = n === null ? null : (n < 0 ? -1 : Math.min(100, n));
   speakerNext = { level: level, muted: level !== -1 && report.muted === true };
+  if (level === -1 && report.waitArc === true) speakerNext.waitArc = true;
   if (level !== -1 && report.tv && typeof report.tv.label === 'string') {
     speakerNext.tv = { label: report.tv.label.slice(0, 80), draw: report.tv.draw === true };
     if (typeof report.tv.max === 'number' && isFinite(report.tv.max) && report.tv.max > 0) speakerNext.tv.max = report.tv.max;
@@ -129,6 +130,7 @@ function writeSpeaker() {
   var configs = {};
   configs[SPEAKER_KEY] = { level: speakerNext.level, muted: speakerNext.muted, at: Date.now() };
   if (speakerNext.tv) configs[SPEAKER_KEY].tv = speakerNext.tv;
+  if (speakerNext.waitArc) configs[SPEAKER_KEY].waitArc = true;
   speakerNext = null;
   speakerWriting = true;
   lunaFn('com.webos.service.config/setConfigs', { configs: configs }, function (r) {
@@ -240,6 +242,8 @@ var COMPOSITOR_BAR_QML = [
   '    property string volumeStyle: "dial"',
   '    property string speakerLabel: "HDMI ARC"',
   '    property bool tvLevel: false',
+  '    property bool arcWaiting: false',
+  '    property bool arcWaitSpent: false',
   '    property real speakerMax: 100',
   '    property bool dialVolumeVisible: opacity > 0 && kind === "volume" && mode === "dial"',
   '    onOpacityChanged: if (opacity <= 0) finishFade()',
@@ -335,7 +339,30 @@ var COMPOSITOR_BAR_QML = [
   '        if (lgHidden) closingForOriginalMute = true;',
   '        clearVolume();',
   '    }',
+  // Only a real, forwarded volume key can arm the first ARC wait. There is
+  // no placeholder Dial or guessed number, and system output notices are
+  // unaffected. Once spent, a slow receiver keeps native feedback until it
+  // reports; repeated presses cannot keep that first popup hidden.
+  '    function armArcVolume() {',
+  '        if (arcWaiting && !arcWaitSpent) arcKeyTicket.restart();',
+  '    }',
+  '    function stopArcWait(keepHidden) {',
+  '        var waiting = arcFallback.running;',
+  '        arcKeyTicket.stop();',
+  '        arcFallback.stop();',
+  '        arcWaiting = false;',
+  '        arcWaitSpent = false;',
+  '        if (waiting && !keepHidden) hideLg(false);',
+  '    }',
   '    function lgVolume(done) {',
+  '        if (arcFallback.running) return;',
+  '        if (!done && arcWaiting && !arcWaitSpent && arcKeyTicket.running && volumeBar && volumeBar.exterior === true) {',
+  '            arcKeyTicket.stop();',
+  '            arcWaitSpent = true;',
+  '            hideLg(true);',
+  '            arcFallback.start();',
+  '            return;',
+  '        }',
   '        if (closingForOriginalMute) {',
   '            if (done) return;',
   '            closingForOriginalMute = false;',
@@ -354,8 +381,10 @@ var COMPOSITOR_BAR_QML = [
   '        if (!speakerOwns || volumeStyle !== "dial") { giveWay(done); return; }',
   '        if (!done) { hideLgMute(true); show(speakerLevel, null, "volume", true); }',
   '    }',
-  '    Connections { target: bar.volumeBar; ignoreUnknownSignals: true; onOpening: bar.lgVolume(false); onOpened: bar.lgVolume(true); onClosed: bar.hideLg(false) }',
+  '    Connections { target: bar.volumeBar; ignoreUnknownSignals: true; onOpening: bar.lgVolume(false); onOpened: bar.lgVolume(true); onClosed: { arcFallback.stop(); bar.hideLg(false); } }',
   '    Connections { target: bar.volumeMute; ignoreUnknownSignals: true; onOpening: bar.lgMute(false); onOpened: bar.lgMute(true); onClosed: bar.hideLgMute(false) }',
+  '    Timer { id: arcKeyTicket; interval: 250 }',
+  '    Timer { id: arcFallback; interval: 550; onTriggered: bar.hideLg(false) }',
   '    Timer { id: hold; interval: bar.mode === "h" || bar.mode === "v" ? 1600 : 1500; onTriggered: fade.start() }',
   '    NumberAnimation { id: fade; target: bar; property: "opacity"; to: 0; duration: 150 }',
   '    Text { id: widest; visible: false; text: "000"; font.family: bar.family; font.pixelSize: 36 * bar.s; font.weight: Font.Medium }',
@@ -669,7 +698,7 @@ function filterConfig() {
     '        if (glasshouseOsdBar) glasshouseOsdBar.volumeStyle = volumeStyle;',
     '        if (glasshouseSpeakerLast) glasshouseSpeakerApply(glasshouseSpeakerLast, false);',
     '        else if (!glasshouseSpeaker) glasshouseSpeakerClear();',
-    '        if (glasshouseOsd || glasshouseSpeakerLevel >= 0 || glasshouseSpeakerMuted) glasshouseCompositorBar();',
+    '        if (glasshouseOsd || glasshouseSpeakerLevel >= 0 || glasshouseSpeakerMuted || (glasshouseOsdBar && glasshouseOsdBar.arcWaiting)) glasshouseCompositorBar();',
     '        else glasshouseDropBar();'
   ].join('\n');
 }
@@ -783,6 +812,7 @@ function filterShow(inputBarId) {
     '        glasshouseOsdBar.speakerLevel = -1;',
     '        glasshouseOsdBar.speakerMuted = false;',
     '        glasshouseOsdBar.tvLevel = false;',
+    '        if (typeof glasshouseOsdBar.stopArcWait === "function") glasshouseOsdBar.stopArcWait(false);',
     '        glasshouseOsdBar.hideLg(false);',
     '        if (typeof glasshouseOsdBar.hideLgMute === "function") glasshouseOsdBar.hideLgMute(false);',
     '        if (glasshouseOsdBar.kind === "volume") {',
@@ -802,14 +832,24 @@ function filterShow(inputBarId) {
     '        console.warn("glasshouse keyfilter: " + e + "; speaker level not drawn");',
     '    }',
     '}',
+    'function glasshouseArmArcVolume() {',
+    '    if (glasshouseSpeaker && glasshouseOsdBar && glasshouseOsdBar.arcWaiting) glasshouseOsdBar.armArcVolume();',
+    '}',
     'function glasshouseSpeakerApply(v, draw) {',
     '    try {',
+    '        if (v.waitArc === true && glasshouseSpeaker) {',
+    '            if (!glasshouseOsdBar || !glasshouseOsdBar.arcWaiting) glasshouseSpeakerClear();',
+    '            var waiting = glasshouseCompositorBar();',
+    '            if (waiting) waiting.arcWaiting = true;',
+    '            return;',
+    '        }',
     '        var tv = v.tv && typeof v.tv.label === "string";',
     '        if (!(tv ? glasshouseVolumeStyle === "dial" : glasshouseSpeaker) || v.level < 0 || (v.level === null && v.muted !== true)) return glasshouseSpeakerClear();',
     '        glasshouseSpeakerLevel = v.level === null ? -1 : Math.min(100, Math.round(v.level));',
     '        glasshouseSpeakerMuted = v.muted === true;',
     '        var bar = glasshouseCompositorBar();',
     '        if (!bar) return;',
+    '        if (typeof bar.stopArcWait === "function") bar.stopArcWait(!tv && !(glasshouseSpeakerMuted && glasshouseVolumeStyle === "original"));',
     '        bar.speakerLabel = tv ? v.tv.label : "HDMI ARC";',
     '        bar.tvLevel = !!tv;',
     '        bar.speakerMax = tv && typeof v.tv.max === "number" && isFinite(v.tv.max) && v.tv.max > 0 ? v.tv.max : 100;',

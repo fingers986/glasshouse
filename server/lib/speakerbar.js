@@ -26,7 +26,7 @@ var ARC_OUTPUTS = ['external_arc', 'external_arc_sound_mode_sync'];
 
 var cecVolumeLib = null;  // lib/cecvolume.js
 var SubscriptionCtor = null; // luna.Subscription
-/** @type {function((number|null), boolean, {label: string, draw: boolean, max?: number}=): void} */
+/** @type {function((number|null), boolean, {label: string, draw: boolean, max?: number}=, boolean=): void} */
 var setLevelFn = function () {};
 var enabledFn = function () { return false; };
 var dialFn = function () { return false; };
@@ -36,6 +36,7 @@ var route = null;
 var previous = null;
 var legacy = false;
 var following = false;
+var awaitingArcLevel = false;
 var dial = false;
 var arc = false;
 var running = false;
@@ -45,11 +46,23 @@ function isArc(output) {
 }
 
 function clearLevel() {
+  awaitingArcLevel = false;
   setLevelFn(-1, false);
+}
+
+// No volume is known as ARC becomes active. This is not a volume report:
+// it lets the filter briefly defer LG's first actual volume-key popup.
+function waitForArcLevel() {
+  awaitingArcLevel = true;
+  setLevelFn(-1, false, undefined, true);
 }
 
 function onReport(r) {
   if (!arc || !following) return;
+  // Some receivers first report an unknown level while waking. Do not cut
+  // the bounded first wait short unless we have a level or a true mute bit.
+  if (awaitingArcLevel && r.level === null && r.muted !== true) return;
+  awaitingArcLevel = false;
   setLevelFn(r.level, r.muted === true);
 }
 
@@ -131,16 +144,19 @@ function outputMessage(r) {
   var next = routeKey(String(out));
   var changed = route !== next;
   var hadTvLevel = previous !== null;
+  var wasArc = arc;
   if (changed) stopVolume();
   route = next;
   arc = isArc(String(out));
-  if ((!arc && (changed || !dial)) || (arc && hadTvLevel)) clearLevel();
+  if (arc && following && !wasArc) waitForArcLevel();
+  else if ((!arc && (changed || !dial)) || (arc && hadTvLevel)) clearLevel();
   watchVolume();
 }
 
 /*
  * opts.cecVolume: lib/cecvolume.js, opts.subscription: luna.Subscription,
- * opts.setLevel(level, muted, tv): hands a level (null unknown, -1 clear) to the bar,
+ * opts.setLevel(level, muted, tv, waitArc): hands a level (null unknown, -1 clear) to the bar.
+ * waitArc marks a newly active ARC route with no level to show.
  * opts.enabled(): follow CEC, opts.dial(): follow TV-managed outputs.
  */
 function init(opts) {
@@ -166,7 +182,10 @@ function refresh() {
   }
   if (following !== wantCec) {
     following = wantCec;
-    if (following) cecVolumeLib.start({ onLevel: onReport });
+    if (following) {
+      if (arc) waitForArcLevel();
+      cecVolumeLib.start({ onLevel: onReport });
+    }
     else {
       cecVolumeLib.stop();
       if (arc) clearLevel();
@@ -182,10 +201,11 @@ function refresh() {
       sub = new SubscriptionCtor('com.webos.service.settings/getSystemSettings',
         { category: 'sound', keys: ['soundOutput'], subscribe: true }, null,
         { message: outputMessage, close: function () {
+          var wasArc = arc;
           arc = false;
           route = null;
           stopVolume();
-          if (dial) clearLevel();
+          if (dial || wasArc) clearLevel();
         } });
       sub.start();
     }
@@ -197,7 +217,7 @@ function stop() {
   stopVolume();
   if (sub) { sub.stop(); sub = null; }
   if (cecVolumeLib && following) cecVolumeLib.stop();
-  running = following = arc = dial = false;
+  running = following = arc = dial = awaitingArcLevel = false;
   route = null;
 }
 

@@ -28,10 +28,11 @@ var cec = {
 
 var levels = [];
 var muted = [];
+var waits = [];
 var on = true;
 function start() {
-  subs = []; levels = []; muted = []; on = true;
-  speakerBar.init({ cecVolume: cec, subscription: FakeSub, setLevel: function (l, m) { levels.push(l); muted.push(m); }, enabled: function () { return on; } });
+  subs = []; levels = []; muted = []; waits = []; on = true;
+  speakerBar.init({ cecVolume: cec, subscription: FakeSub, setLevel: function (l, m, tv, waitArc) { if (waitArc) waits.push([l, m, tv]); else { levels.push(l); muted.push(m); } }, enabled: function () { return on; } });
   speakerBar.refresh();
 }
 function output(value) { subs[subs.length - 1].handlers.message({ returnValue: true, settings: { soundOutput: value } }); }
@@ -56,6 +57,8 @@ step('reports are handed on only over ARC or eARC, including mute with no known 
   report(20);
   assert.deepEqual(levels, [], 'not before the output is known');
   output('external_arc');
+  report(null, false);
+  assert.deepEqual(levels, [], 'an unknown report during wake is not a confirmed level or mute');
   report(21);
   report(22, true);
   report(null, true);
@@ -64,6 +67,7 @@ step('reports are handed on only over ARC or eARC, including mute with no known 
   report(23);
   assert.deepEqual(levels, [21, 22, null, null, 23]);
   assert.deepEqual(muted, [false, true, true, false, false]);
+  assert.deepEqual(waits, [[-1, false, undefined]], 'ARC aliases do not start another wait on the same route');
 });
 
 step('leaving ARC clears the level, and nothing is handed on until ARC is back', function () {
@@ -78,6 +82,7 @@ step('leaving ARC clears the level, and nothing is handed on until ARC is back',
   output('external_arc');
   report(32);
   assert.deepEqual(levels.slice(-1), [32]);
+  assert.deepEqual(waits, [[-1, false, undefined], [-1, false, undefined]], 're-entering ARC starts a fresh wait');
 });
 
 step('an answer without the output, or a closed subscription, hands nothing on', function () {
@@ -87,7 +92,7 @@ step('an answer without the output, or a closed subscription, hands nothing on',
   report(40);
   subs[0].handlers.close();
   report(41);
-  assert.deepEqual(levels, [40], 'a refusal changes nothing; once closed, no level is trusted');
+  assert.deepEqual(levels, [40, -1], 'a refusal changes nothing; a closed route feed clears ARC state and rejects late reports');
 });
 
 step('switched off, it stops following and clears the level; on again, it starts again', function () {
@@ -140,7 +145,7 @@ step('TV-managed Dial uses only confirmed changes, with ARC switched off indepen
   var events = [], arcEnabled = true, dialEnabled = true;
   subs = [];
   speakerBar.init({ cecVolume: cec, subscription: FakeSub,
-    setLevel: function (l, m, tv) { events.push([l, m, tv]); },
+    setLevel: function (l, m, tv, waitArc) { if (!waitArc) events.push([l, m, tv]); },
     enabled: function () { return arcEnabled; }, dial: function () { return dialEnabled; } });
   speakerBar.refresh();
   var settings = subs[0].handlers;

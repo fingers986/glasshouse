@@ -200,6 +200,12 @@ step(function (next) {
     assert.strictEqual(f.handle(1001, true, true), 'accepted');
     assert.deepEqual(f.launched, [{ id: 'youtube.leanback.v4', params: '{}' }]);
     assert.strictEqual(f.handle(1002, true, false), 'next');
+    // Stock volume keys still pass to LG unchanged, including release.
+    var stock = loadFilter(null, {Qt: {Key_Super_L: 2001, Key_Video: 2002, Key_VolumeUp: 2101, Key_VolumeDown: 2102}});
+    assert.strictEqual(stock.handle(2101, true, false), 'next');
+    assert.strictEqual(stock.handle(2102, false, false), 'next');
+    assert.deepEqual(stock.sent, []);
+
     assert.strictEqual(f.handle(2001, true, false), 'next');
     console.log('  ✓ the first key set puts the filter first in the chain, once; it opens the app once per press and consumes the release, and passes every other key on');
     next();

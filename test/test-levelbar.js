@@ -481,7 +481,7 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   var qml = levelBar.COMPOSITOR_BAR_QML;
   assert.ok(/property bool speakerOwns: !tvLevel && \(speakerLevel >= 0 \|\| speakerMuted\) && volumeBar !== null && volumeBar\.exterior === true/.test(qml));
   assert.ok(/onOpening: bar\.lgVolume\(false\); onOpened: bar\.lgVolume\(true\)/.test(qml), 'LG\'s volume bar goes through lgVolume');
-  assert.ok(/onClosed: bar\.hideLg\(false\)/.test(qml), 'LG\'s bar gets its content back as it closes');
+  assert.ok(/onClosed: \{ arcFallback\.stop\(\); bar\.hideLg\(false\); \}/.test(qml), 'LG\'s bar gets its content back as it closes');
   var flat = qml.replace(/\n/g, ' ');
   assert.ok(/if \(!done\) \{ hideLg\(true\); show\(speakerLevel, null, "volume", speakerMuted\); \}/.test(flat), 'as LG\'s opens, its content is hidden and this one drawn');
   assert.ok(!/volumeBar\.closeView\(\); \}\s*'?,?\s*'?\s*else show\(speakerLevel/.test(flat), 'LG\'s bar is no longer closed against its own reopening');
@@ -508,7 +508,7 @@ step('a TV-managed Dial closes LG while hidden and ignores a late opened signal'
   var volume = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var mute = { isOpen: true, closes: 0, closeView: function () { this.closes++; this.isOpen = false; } };
   var scope = vm.createContext({
-    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false, closingForOriginalMute: false,
+    tvLevel: true, kind: 'volume', mode: 'dial', dialVolumeVisible: false, closingForOriginalMute: false, arcWaiting: false, arcFallback: { running: false },
     lgHidden: true, lgMuteHidden: true, volumeBar: volume, volumeMute: mute,
     speakerOwns: false, volumeStyle: 'dial', giveWay: function () {}
   });
@@ -535,7 +535,7 @@ step('original ARC volume yields immediately to LG mute, without waiting for ope
   var volume = { isOpen: true, closes: 0, closeView: function () { this.isOpen = false; this.closes++; } };
   var scope = vm.createContext({
     tvLevel: false, volumeStyle: 'original', kind: 'volume', mode: 'lg', opacity: 1,
-    lgHidden: true, lgMuteHidden: false, closingForOriginalMute: false, volumeBar: volume,
+    lgHidden: true, lgMuteHidden: false, closingForOriginalMute: false, volumeBar: volume, arcWaiting: false, arcFallback: { running: false },
     clears: 0, speakerOwns: true, speakerMuted: false, speakerLevel: 24, giveWay: function () {}
   });
   vm.runInContext('function clearVolume() { opacity = 0; clears++; finishFade(); } function hideLg(h) { lgHidden = h; } function hideLgMute(h) { lgMuteHidden = h; }\n' + methods + '\n' + show, scope);
@@ -549,6 +549,35 @@ step('original ARC volume yields immediately to LG mute, without waiting for ope
   assert.strictEqual(volume.closes, 2);
   vm.runInContext('opacity = 1; kind = "brightness"; show(24, null, "volume", true); lgMute(false);', scope);
   assert.strictEqual(scope.clears, 2, 'a mute event never clears the brightness overlay');
+  done();
+});
+
+step('keeps an ARC wait separate from a level and only arms it while ARC is enabled', function (done) {
+  var native = { restartClosingTimer: function () {}, closeView: function () {} };
+  var view = { children: [native] };
+  view.parent = { children: [view] };
+  var starts = 0, stops = 0, shown = [];
+  var bar = { armArcVolume: function () { starts++; }, hideLg: function () {},
+    stopArcWait: function () { this.arcWaiting = false; stops++; },
+    show: function (level) { shown.push(level); }, destroy: function () {} };
+  var scope = vm.createContext({ Date: Date, views: { starfishVolume: view }, Qt: { createQmlObject: function () { return bar; } } });
+  vm.runInContext(levelBar.filterShow('com.example.bar') + '\nvar value = {speakerBar: true};\n' + levelBar.filterConfig(), scope);
+  var payload = function (v) { var configs = {}; configs[levelBar.SPEAKER_KEY] = v; return {configs:configs}; };
+  scope.data = payload({ level: -1, waitArc: true });
+  vm.runInContext('glasshouseSpeakerChanged(data)', scope);
+  assert.strictEqual(bar.arcWaiting, true);
+  assert.deepEqual(shown, [], 'selecting ARC itself draws nothing');
+  vm.runInContext('glasshouseArmArcVolume()', scope);
+  assert.strictEqual(starts, 1);
+  scope.data = payload({ level: 24, at: Date.now() });
+  vm.runInContext('glasshouseSpeakerChanged(data); glasshouseArmArcVolume()', scope);
+  assert.deepEqual(shown, [24], 'only a confirmed report draws a number');
+  assert.strictEqual(starts, 1);
+  assert.ok(stops > 0);
+  vm.runInContext('value = {};\n' + levelBar.filterConfig(), scope);
+  scope.data = payload({ level: -1, waitArc: true });
+  vm.runInContext('glasshouseSpeakerChanged(data); glasshouseArmArcVolume()', scope);
+  assert.strictEqual(starts, 1, 'ARC disabled keeps native behavior');
   done();
 });
 

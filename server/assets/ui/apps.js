@@ -851,9 +851,9 @@ function renderRemoteKeys(d) {
         <div class="prot-desc">${esc(t('apps.remoteKeys.speakerBarDesc', 'With a receiver or soundbar on HDMI ARC, shows its volume in the TV\'s volume bar as it changes. The TV\'s own bar may keep showing an old level.'))}</div></div>
       <div class="prot-status">${renderToggle({ cls: speakerOn ? 'good' : 'idle', label: speakerOn ? t('common.on', 'On') : t('common.off', 'Off'),
         on: speakerOn, disabled: !rkWritable, onclick: 'rkSetSpeakerBar(this)' })}</div></div>
-      <div class="prot-row"><div class="prot-main"><div class="prot-title" id="rk-volume-style-label">${esc(t('audio.volumeOsd.style', 'Volume OSD style'))}</div>
+      <div class="prot-row"><div class="prot-main"><div class="prot-title"><label for="apps-rk-volume-style" id="rk-volume-style-label">${esc(t('audio.volumeOsd.style', 'Volume OSD style'))}</label></div>
         <div class="prot-desc">${esc(t('audio.volumeOsd.desc', 'Dial is shown when a confirmed volume is available. Otherwise the TV shows its own OSD.'))}</div></div>
-        <div class="prot-status"><select aria-labelledby="rk-volume-style-label" onchange="rkSetVolumeStyle(this)" ${rkWritable ? '' : 'disabled'}>
+        <div class="prot-status"><select id="apps-rk-volume-style" class="pill-sel" ${rkWritable ? '' : 'disabled'} onchange="rkSetVolumeStyle(this)">
           <option value="original"${rk.volumeOsdStyle === 'dial' ? '' : ' selected'}>${esc(t('audio.volumeOsd.original', 'Original'))}</option>
           <option value="dial"${rk.volumeOsdStyle === 'dial' ? ' selected' : ''}>${esc(t('audio.volumeOsd.dial', 'Dial'))}</option>
         </select></div></div></div>` : '';
