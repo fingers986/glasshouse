@@ -29,11 +29,14 @@ var POLL_MS = 1000;
 var MAX_READ = 65536;
 // A received <Report Audio Status> to the TV (0) or to all (F): RX, from, to, 7A, the status byte.
 var REPORT_RE = /\[CECMSG\] TM\d+ RX[0-9A-F]([0F])7A([0-9A-F]{2})/i;
+// Audio System tells TV/all that System Audio Mode is now on.
+var SYSTEM_AUDIO_READY_RE = /\[CECMSG\] TM\d+ RX5[0F]7201(?:\s|$)/i;
 
 var path = null;
 // Following, from start to stop; the log is looked for at each poll while there is none.
 var following = false;
 var onLevel = null;
+var onSystemAudioReady = null;
 var ino = -1;
 var pos = 0;
 var partial = '';
@@ -85,6 +88,7 @@ function lines(text) {
   for (var i = 0; i < parts.length; i++) {
     var r = parseLine(parts[i]);
     if (r && onLevel) onLevel(r);
+    else if (onSystemAudioReady && SYSTEM_AUDIO_READY_RE.test(parts[i])) onSystemAudioReady();
   }
 }
 
@@ -141,6 +145,7 @@ function start(opts) {
   opts = opts || {};
   stop();
   onLevel = typeof opts.onLevel === 'function' ? opts.onLevel : null;
+  onSystemAudioReady = typeof opts.onSystemAudioReady === 'function' ? opts.onSystemAudioReady : null;
   path = opts.path || findLog();
   following = true;
   partial = '';
@@ -162,6 +167,7 @@ function start(opts) {
 function stop() {
   gen++;
   following = false;
+  onSystemAudioReady = null;
   unwatch();
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   path = null;

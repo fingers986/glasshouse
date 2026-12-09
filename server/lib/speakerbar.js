@@ -23,6 +23,8 @@ var LEGACY = 'com.webos.audio/getVolume';
 
 // The settings service's soundOutput values that are ARC; eARC is reported as external_arc.
 var ARC_OUTPUTS = ['external_arc', 'external_arc_sound_mode_sync'];
+var ARC_STATUS_DELAY_MS = 750;
+var ARC_STATUS_RETRY_MS = 1250;
 
 var cecVolumeLib = null;  // lib/cecvolume.js
 var SubscriptionCtor = null; // luna.Subscription
@@ -37,6 +39,13 @@ var previous = null;
 var legacy = false;
 var following = false;
 var awaitingArcLevel = false;
+var receiverReport = null;
+var requestArcStatusFn = null;
+var arcRequestTimer = null;
+var expediteArcRequest = null;
+var arcReadyAt = 0;
+var arcRequestGeneration = 0;
+var arcStatusUnsupported = false;
 var dial = false;
 var arc = false;
 var running = false;
@@ -45,7 +54,52 @@ function isArc(output) {
   return ARC_OUTPUTS.indexOf(output) !== -1;
 }
 
+function cancelArcRequest() {
+  arcRequestGeneration++;
+  expediteArcRequest = null;
+  if (arcRequestTimer !== null) { clearTimeout(arcRequestTimer); arcRequestTimer = null; }
+}
+
+// Ask once ARC has had a moment to connect, and at most once more if no
+// status came back. This is only Give Audio Status, never volume or mute.
+function requestArcLevel() {
+  cancelArcRequest();
+  if (!requestArcStatusFn || arcStatusUnsupported) return;
+  var gen = arcRequestGeneration, startedAt = Date.now();
+  function issue(retry) {
+    arcRequestTimer = null;
+    expediteArcRequest = null;
+    if (gen !== arcRequestGeneration || !arc || !following || !awaitingArcLevel) return;
+    requestArcStatusFn(function (r) {
+      if (gen !== arcRequestGeneration || !arc || !following || !awaitingArcLevel) return;
+      if (r && r.returnValue === false && /unknown (method|service)|not permitted|permission denied/i.test(String(r.errorText || ''))) {
+        arcStatusUnsupported = true;
+        return;
+      }
+      if (retry) schedule(Math.max(ARC_STATUS_RETRY_MS, ARC_STATUS_DELAY_MS + ARC_STATUS_RETRY_MS - (Date.now() - startedAt)), false);
+    });
+  }
+  function schedule(delay, retry) {
+    arcRequestTimer = setTimeout(function () { issue(retry); }, delay);
+    if (arcRequestTimer.unref) arcRequestTimer.unref();
+  }
+  expediteArcRequest = function () {
+    if (arcRequestTimer !== null) clearTimeout(arcRequestTimer);
+    issue(true);
+  };
+  if (arcReadyAt && Date.now() - arcReadyAt < 1800) expediteArcRequest();
+  else schedule(ARC_STATUS_DELAY_MS, true);
+}
+
+function onSystemAudioReady() {
+  if (!following) return;
+  arcReadyAt = Date.now();
+  if (arc && awaitingArcLevel && expediteArcRequest) expediteArcRequest();
+}
+
 function clearLevel() {
+  cancelArcRequest();
+  receiverReport = null;
   awaitingArcLevel = false;
   setLevelFn(-1, false);
 }
@@ -53,6 +107,7 @@ function clearLevel() {
 // No volume is known as ARC becomes active. This is not a volume report:
 // it lets the filter briefly defer LG's first actual volume-key popup.
 function waitForArcLevel() {
+  receiverReport = null;
   awaitingArcLevel = true;
   setLevelFn(-1, false, undefined, true);
 }
@@ -63,7 +118,15 @@ function onReport(r) {
   // the bounded first wait short unless we have a level or a true mute bit.
   if (awaitingArcLevel && r.level === null && r.muted !== true) return;
   awaitingArcLevel = false;
+  cancelArcRequest();
+  receiverReport = { level: r.level, muted: r.muted === true };
   setLevelFn(r.level, r.muted === true);
+}
+
+// Web readouts can reuse the same confirmed status, never a TV-side placeholder.
+function arcStatus(output) {
+  if (!arc || !following || route !== output || !receiverReport) return null;
+  return { level: receiverReport.level, muted: receiverReport.muted };
 }
 
 // LG uses different keys for the same route in Settings and Audio.
@@ -124,8 +187,8 @@ function watchVolume() {
       if (previous && previous.volume === v.volume && previous.muted === muted && previous.max === max) return;
       // First reply seeds the level. Do not pop up a Dial just for opening
       // Settings, waking the subscription or changing to another output.
-      /** @type {{label: string, draw: boolean, max?: number}} */
-      var tv = { label: dialLabel(route), draw: previous !== null };
+      /** @type {{label: string, draw: boolean, output: string, max?: number}} */
+      var tv = { label: dialLabel(route), draw: previous !== null, output: route };
       if (max !== 100) tv.max = max;
       setLevelFn(v.volume, muted, tv);
       previous = { volume: v.volume, muted: muted, max: max };
@@ -144,12 +207,17 @@ function outputMessage(r) {
   var next = routeKey(String(out));
   var changed = route !== next;
   var hadTvLevel = previous !== null;
+  var hadRoute = route !== null;
   var wasArc = arc;
-  if (changed) stopVolume();
+  if (wasArc && !isArc(String(out))) arcReadyAt = 0;
+  if (changed) { stopVolume(); receiverReport = null; }
   route = next;
   arc = isArc(String(out));
-  if (arc && following && !wasArc) waitForArcLevel();
-  else if ((!arc && (changed || !dial)) || (arc && hadTvLevel)) clearLevel();
+  if (arc && following && !wasArc) {
+    waitForArcLevel();
+    // A first subscription answer is not a user switching to ARC.
+    if (hadRoute) requestArcLevel();
+  } else if ((!arc && (changed || !dial)) || (arc && hadTvLevel)) clearLevel();
   watchVolume();
 }
 
@@ -158,11 +226,14 @@ function outputMessage(r) {
  * opts.setLevel(level, muted, tv, waitArc): hands a level (null unknown, -1 clear) to the bar.
  * waitArc marks a newly active ARC route with no level to show.
  * opts.enabled(): follow CEC, opts.dial(): follow TV-managed outputs.
+ * opts.requestArcStatus(callback): sends LG's read-only CEC status request.
  */
 function init(opts) {
   opts = opts || {};
   stop();
   legacy = false;
+  arcStatusUnsupported = false;
+  requestArcStatusFn = typeof opts.requestArcStatus === 'function' ? opts.requestArcStatus : null;
   cecVolumeLib = opts.cecVolume || null;
   SubscriptionCtor = opts.subscription || null;
   setLevelFn = typeof opts.setLevel === 'function' ? opts.setLevel : function () {};
@@ -184,7 +255,7 @@ function refresh() {
     following = wantCec;
     if (following) {
       if (arc) waitForArcLevel();
-      cecVolumeLib.start({ onLevel: onReport });
+      cecVolumeLib.start({ onLevel: onReport, onSystemAudioReady: onSystemAudioReady });
     }
     else {
       cecVolumeLib.stop();
@@ -214,11 +285,14 @@ function refresh() {
 }
 
 function stop() {
+  cancelArcRequest();
+  arcReadyAt = 0;
   stopVolume();
   if (sub) { sub.stop(); sub = null; }
   if (cecVolumeLib && following) cecVolumeLib.stop();
   running = following = arc = dial = awaitingArcLevel = false;
   route = null;
+  receiverReport = null;
 }
 
 function shutdown() {
@@ -233,5 +307,6 @@ module.exports = {
   stop: stop,
   shutdown: shutdown,
   isArc: isArc,
+  arcStatus: arcStatus,
   ARC_OUTPUTS: ARC_OUTPUTS
 };

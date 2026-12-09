@@ -769,6 +769,7 @@ remoteKeys.init({ detectRemotes: detectRemotes, luna: luna, subscription: lunaTr
 // An ARC receiver's level, from LG's CEC log, drawn by the remote key filter's
 // bar in place of LG's, which over ARC shows only the first. Only while switched on.
 speakerBar.init({ cecVolume: cecVolume, subscription: lunaTransport.Subscription,
+  requestArcStatus: function (cb) { luna('com.webos.service.eim/cec/sendRequestAudioStatus', {}, cb); },
   setLevel: function (level, muted, tv, waitArc) {
     remoteKeys.setSpeakerVolume({ level: level, muted: muted, tv: tv, waitArc: waitArc });
   },

@@ -69,6 +69,19 @@ step('only what is written after the start is read, a line at a time, even split
   });
 });
 
+step('fresh System Audio Mode On from the AVR is distinct from a volume report', function (done) {
+  fs.writeFileSync(log, '[CECMSG] TM1 RX5F7201\n');
+  var got = [], ready = 0;
+  cecVolume.start({ path: log, pollMs: 20, onLevel: function(r) { got.push(r.level); }, onSystemAudioReady: function() { ready++; } });
+  fs.appendFileSync(log, '[CECMSG] TM2 TX5F7201\n[CECMSG] TM3 RX5F7200\n[CECMSG] TM4 RX4F7201\n' +
+    '[CECMSG] TM5 RX5F7201\n[CECMSG] TM6 RX507A12\n');
+  until(got, 1, function () {
+    assert.strictEqual(ready, 1, 'one received readiness signal, not old or outgoing packets');
+    assert.deepEqual(got, [18]);
+    done();
+  });
+});
+
 step('fast presses on a receiver with 2-unit steps emit only its confirmed levels and mute status', function (done) {
   fs.writeFileSync(log, '');
   var got = [];
