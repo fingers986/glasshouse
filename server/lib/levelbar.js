@@ -200,38 +200,6 @@ function drawnSpeaker(indent, width, color, visible) {
   ].map(function (line) { return indent + line; });
 }
 
-/*
- * The mute icon path is from CleanYourTV's getVolIcon(true):
- * https://github.com/fingers986/cleanyourtv-WebOS/blob/09ea8e78c56d6ff80ced04e836c8211c4521fd38/notify/app/index.html#L429-L432
- *
- * MIT License
- *
- * Copyright (c) 2026 cleanyourtv-WebOS contributors
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * ---
- *
- * The Outfit typeface in launcher/app/src/main/res/font/outfit.ttf is copyright
- * The Outfit Project Authors and licensed under the SIL Open Font License 1.1,
- * see launcher/FONT-LICENSE-OFL.txt.
- */
 var COMPOSITOR_BAR_QML = [
   'import QtQuick 2.4',
   'import QtGraphicalEffects 1.0',
@@ -545,16 +513,17 @@ var COMPOSITOR_BAR_QML = [
   '            height: width',
   '            radius: width / 2',
   '            color: "#e014161e"',
-  '            border.color: bar.muted ? "#80ef4444" : "#26ffffff"',
+  '            border.color: "#26ffffff"',
   '            border.width: Math.max(1, Math.round(6 * bar.s))',
   '            antialiasing: true',
   '        }',
   '        Canvas {',
   '            anchors.fill: parent',
-  '            property real arcLevel: bar.level',
-  '            visible: !bar.muted',
+  '            property real arcLevel: bar.muted ? 0 : bar.level',
+  '            property color arcColor: bar.muted ? "#ef4444" : "#f1f5f9"',
   '            Behavior on arcLevel { NumberAnimation { duration: dial.visible ? 60 : 0 } }',
   '            onArcLevelChanged: if (visible) requestPaint()',
+  '            onArcColorChanged: if (visible) requestPaint()',
   '            onWidthChanged: if (visible) requestPaint()',
   '            onVisibleChanged: if (visible) requestPaint()',
   '            onAvailableChanged: if (available && visible) requestPaint()',
@@ -562,7 +531,7 @@ var COMPOSITOR_BAR_QML = [
   '                var c = getContext("2d"), center = width / 2, start = Math.PI / 2;',
   '                c.clearRect(0, 0, width, height);',
   '                if (arcLevel <= 0) return;',
-  '                c.strokeStyle = "#f1f5f9";',
+  '                c.strokeStyle = arcColor;',
   '                c.lineWidth = 7 * bar.s;',
   '                c.lineCap = "round";',
   '                c.beginPath();',
@@ -577,38 +546,19 @@ var COMPOSITOR_BAR_QML = [
   '            Text {',
   '                width: parent.width',
   '                horizontalAlignment: Text.AlignHCenter',
-  '                text: bar.digits',
-  '                visible: !bar.muted',
-  '                color: "white"',
+  '                objectName: "glasshouseDialValue"',
+  '                text: bar.muted ? "MUTE" : bar.digits',
+  '                color: bar.muted ? "#ef4444" : "white"',
   '                font.family: bar.family',
-  '                font.pixelSize: Math.max(1, Math.round(34 * bar.s))',
+  '                font.pixelSize: Math.max(1, Math.round((bar.muted ? 20 : 34) * bar.s))',
   '                font.weight: Font.Bold',
-  '            }',
-  '            Canvas {',
-  '                objectName: "glasshouseMuteIcon"',
-  '                anchors.horizontalCenter: parent.horizontalCenter',
-  '                width: 40 * bar.s',
-  '                height: width',
-  '                visible: bar.muted',
-  '                onWidthChanged: if (visible) requestPaint()',
-  '                onVisibleChanged: if (visible) requestPaint()',
-  '                onAvailableChanged: if (available && visible) requestPaint()',
-  '                onPaint: {',
-  '                    var c = getContext("2d"), u = width / 24;',
-  '                    c.clearRect(0, 0, width, height);',
-  '                    c.save();',
-  '                    c.scale(u, u);',
-  '                    c.fillStyle = "#ef4444";',
-  '                    c.path = "M3.63 3.63a1 1 0 0 0 0 1.41l3.58 3.58L7 9H4a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3l4 3.33A1 1 0 0 0 12.67 17.5l2.45 2.45a1 1 0 0 0 1.41-1.41L5.05 3.63a1 1 0 0 0-1.42 0zM12 5.33l-2.4 2 5.07 5.07c.21-.77.33-1.58.33-2.4a6 6 0 0 0-3-5.2v.53zM18.8 8.4A9.95 9.95 0 0 1 20 12c0 1.7-.43 3.3-1.2 4.7l1.45 1.45A11.93 11.93 0 0 0 22 12c0-2.8-1-5.37-2.67-7.4l-1.43 1.43c.31.75.55 1.55.7 2.37h.2z";',
-  '                    c.fill();',
-  '                    c.restore();',
-  '                }',
+  '                font.letterSpacing: -bar.s',
   '            }',
   '            Text {',
   '                width: parent.width',
   '                horizontalAlignment: Text.AlignHCenter',
-  '                text: bar.muted ? "MUTE" : "HDMI ARC"',
-  '                color: bar.muted ? "#ef4444" : "#a6ffffff"',
+  '                text: "HDMI ARC"',
+  '                color: "#a6ffffff"',
   '                font.family: bar.family',
   '                font.pixelSize: Math.max(1, Math.round(11 * bar.s))',
   '                font.weight: Font.DemiBold',

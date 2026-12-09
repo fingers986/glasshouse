@@ -271,7 +271,7 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
   [['lg', 'lg'], ['horizontal', 'h'], ['vertical', 'v']].forEach(function (pair) {
     showInside(50, pair[0]);
     assert.strictEqual(scope.mode, pair[1]);
-    assert.strictEqual(scope.muted, false, 'brightness never uses the mute icon');
+    assert.strictEqual(scope.muted, false, 'brightness never uses the mute presentation');
   });
   scope.nativeLook = false;
   showInside(50, 'lg');
@@ -449,10 +449,12 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   assert.ok(/function lgVolume\(done\) \{\s*'?,?\s*'?\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(qml.replace(/\n/g, ' ')), 'without a speaker level it gives way as before');
   assert.ok(/onOpening: bar\.lgMute\(false\); onOpened: bar\.lgMute\(true\)/.test(qml), 'LG\'s own mute cue can show the ARC mute Dial');
   assert.ok(/function lgMute\(done\) \{\s*if \(!speakerOwns\) \{ giveWay\(done\); return; \}/.test(flat), 'LG keeps its mute behaviour outside ARC');
-  assert.ok(/objectName: "glasshouseMuteIcon"[\s\S]*?visible: bar\.muted/.test(qml), 'the mute state reveals the icon');
+  assert.ok(/text: bar\.muted \? "MUTE" : bar\.digits/.test(qml), 'mute replaces the number with the MUTE label');
+  assert.ok(/color: bar\.muted \? "#ef4444" : "white"/.test(qml), 'the MUTE label is red');
+  assert.ok(!/glasshouseMuteIcon/.test(qml), 'Dial does not draw a separate mute glyph');
   assert.ok(/source: bar\.img \+ "ic_speaker\.png"; visible: bar\.kind === "volume" && status === Image\.Ready/.test(qml), 'a volume shows LG\'s speaker where it loads');
   assert.ok(/visible: bar\.kind === "volume" && speakerImage\.status !== Image\.Ready/.test(qml), 'and a drawn one where it does not');
-  assert.ok(/Canvas \{\s*anchors\.fill: parent\s*property real arcLevel: bar\.level/.test(qml), 'Dial draws its ring from the current level');
+  assert.ok(/property real arcLevel: bar\.muted \? 0 : bar\.level/.test(qml), 'the Dial ring resets to zero when muted');
   assert.ok(!/\bcomponent \w+:/.test(qml), 'no inline component, which needs Qt 5.15');
   done();
 });
