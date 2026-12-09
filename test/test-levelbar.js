@@ -248,21 +248,26 @@ step('the QML selects Dial for ARC volume without changing any brightness style'
     fade: { stop: function () {} }, hold: { restart: function () {} }
   });
   vm.runInContext(show, scope);
+  // Node 0.10 only synchronizes sandbox writes when the call runs inside the VM.
+  function showInside(value, style, kind) {
+    scope.args = [value, style, kind];
+    vm.runInContext('show.apply(null, args)', scope);
+  }
   [null, 'lg', 'horizontal', 'vertical'].forEach(function (style) {
-    scope.show(34, style, 'volume');
+    showInside(34, style, 'volume');
     assert.strictEqual(scope.mode, 'dial', 'ARC volume does not use the brightness setting');
     assert.strictEqual(scope.level, 34);
   });
-  scope.show(-1, null, 'volume');
+  showInside(-1, null, 'volume');
   assert.strictEqual(scope.level, 0);
-  scope.show(101, null, 'volume');
+  showInside(101, null, 'volume');
   assert.strictEqual(scope.level, 100);
   [['lg', 'lg'], ['horizontal', 'h'], ['vertical', 'v']].forEach(function (pair) {
-    scope.show(50, pair[0]);
+    showInside(50, pair[0]);
     assert.strictEqual(scope.mode, pair[1]);
   });
   scope.nativeLook = false;
-  scope.show(50, 'lg');
+  showInside(50, 'lg');
   assert.strictEqual(scope.mode, 'lgdrawn');
   assert.ok(/objectName: "glasshouseSpeakerDial"\s+visible: bar\.mode === "dial"/.test(qml));
   done();

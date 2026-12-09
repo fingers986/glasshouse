@@ -16,7 +16,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # the release tags, for the entity stability check
+          fetch-depth: 0   # the release tags, for entity stability and upgrade checks
+
+      # Forks may have the full history without upstream's release tags.
+      - name: Restore missing release baselines on forks
+        if: github.event.repository.fork
+        run: |
+          if ! git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD >/dev/null 2>&1 ||
+             ! git show-ref --verify --quiet refs/tags/v0.80.8; then
+            git fetch --no-tags https://github.com/rorygallagher2024/glasshouse.git 'refs/tags/v*:refs/tags/v*'
+          fi
 
       # The TV runs node 0.12, where an ES6 construct is a parse error rather
       # than a degraded feature - the server simply never starts.
