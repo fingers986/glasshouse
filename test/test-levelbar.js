@@ -506,6 +506,54 @@ step('over ARC the bar takes the place of LG\'s volume bar, and gives way to it 
   done();
 });
 
+step('the Dial number is anchored to its decade and MUTE stays centered', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var ref = /id: dialDecadeReference[\s\S]*?text: ([^\n]+)/.exec(qml);
+  var expected = {0: '0', 9: '0', 10: '10', 19: '10', 20: '20', 29: '20', 99: '90', 100: '100'};
+  assert.ok(ref);
+  Object.keys(expected).forEach(function (n) {
+    assert.strictEqual(vm.runInNewContext(ref[1], {bar: {digits: n}}), expected[n]);
+  });
+  var offset = /property real decadeInkOffset: ([^\n]+)/.exec(qml);
+  assert.ok(offset, 'measure the whole numeral group once per decade');
+  [10, 11, 18, 19].forEach(function (level) {
+    assert.strictEqual(vm.runInNewContext(offset[1], {bar: {level: level, s: 1}}), -2);
+  });
+  assert.strictEqual(vm.runInNewContext(offset[1], {bar: {level: 19, s: 2}}), -4, 'the same correction scales with the Dial');
+  assert.strictEqual(vm.runInNewContext(offset[1], {bar: {level: 20, s: 1}}), -1.25, 'the correction changes only at the next decade');
+  var value = qml.slice(qml.indexOf('id: dialValue'), qml.indexOf('objectName: "glasshouseDialOutput"'));
+  assert.ok(/x: bar.muted \? 0 : \(parent.width - dialDecadeReference.implicitWidth\) \/ 2 \+ dial.decadeInkOffset/.test(value));
+  assert.ok(!/dialValue.implicitWidth|contentWidth/.test(value), 'the currently displayed value never determines its own anchor');
+  assert.ok(/horizontalAlignment: bar.muted \? Text.AlignHCenter : Text.AlignLeft/.test(value));
+  done();
+});
+
+step('Dial uses the same compact labels in the live label and the route notice', function (done) {
+  var qml = levelBar.COMPOSITOR_BAR_QML;
+  var expr = /property string dialOutputText: ([^\n]+)/.exec(qml);
+  var method = qml.slice(qml.indexOf('    function formatDialOutput('), qml.indexOf('    function dialOutputName('));
+  assert.ok(expr);
+  function label(routeNotice, value) {
+    return vm.runInNewContext(method + '\n' + expr[1], {
+      routeNotice: routeNotice, routeOutputLabel: routeNotice ? value : '', speakerLabel: routeNotice ? '' : value
+    });
+  }
+  [false, true].forEach(function (notice) {
+    assert.strictEqual(label(notice, 'TV SPEAKER'), 'TV');
+    assert.strictEqual(label(notice, 'Tv Speaker + BLUETOOTH'), 'TV + BLUETOOTH');
+    assert.strictEqual(label(notice, 'TV SPEAKERS + HDMI ARC'), 'TV + HDMI ARC');
+    assert.strictEqual(label(notice, 'HDMI ARC'), 'HDMI ARC');
+    assert.strictEqual(label(notice, 'BLUETOOTH SPEAKER'), 'BLUETOOTH SPEAKER');
+    assert.strictEqual(label(notice, 'EXTERNAL SPEAKER'), 'EXTERNAL');
+    assert.strictEqual(label(notice, 'HEADPHONE / AUX'), 'HEADPHONE/AUX');
+    assert.strictEqual(label(notice, 'HEADPHONES'), 'HEADPHONE/AUX');
+    assert.strictEqual(label(notice, 'TV SPEAKER + HEADPHONE'), 'TV + HEADPHONE');
+    assert.strictEqual(label(notice, 'TV SPEAKER EXTERNAL ARC HARMONY'), 'TV EXTERNAL ARC HARMONY');
+  });
+  assert.ok(/objectName: "glasshouseDialOutput"[\s\S]*?text: bar\.dialOutputText/.test(qml));
+  done();
+});
+
 step('a TV-managed Dial closes LG while hidden and ignores a late opened signal', function (done) {
   var qml = levelBar.COMPOSITOR_BAR_QML;
   var methods = qml.slice(qml.indexOf('    function closeWhileHidden('), qml.indexOf('    Connections { target: bar.volumeBar'));
