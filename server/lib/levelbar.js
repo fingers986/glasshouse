@@ -53,7 +53,7 @@ var sub = null;
 var level = -1;              // -1: not known
 var idleTimer = null;
 var styleCache = { value: 'lg', at: 0 };
-/** @type {{level: (number|null), muted: boolean, waitArc?: boolean, tv?: {label: string, draw: boolean, max?: number}}|null} */
+/** @type {{level: (number|null), muted: boolean, waitArc?: boolean, tv?: {label: string, draw: boolean, max?: number, output?: string}}|null} */
 var speakerNext = null;      // the level waiting to be written, null: none
 var speakerWriting = false;
 var volumeHdrTimer = null;

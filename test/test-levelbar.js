@@ -894,7 +894,7 @@ step('a route Dial waits for LG and paints the confirmed arc without a zero anim
   var methods = qml.slice(qml.indexOf('    function dialOutputName('), qml.indexOf('    function dialVolumeIntent('));
   var reveals = 0, scope = vm.createContext({
     dialDisabledCue: false,
-    Date: Date, nativeRoute: 'tv_speaker', nativeArcOutput: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteNames: { tv_speaker: 'TV SPEAKER' },
+    Date: Date, nativeRoute: 'tv_speaker', nativeArcOutput: false, selectedArcOutput: false, dialSelectionPending: false, nativeArcIntro: false, dialRouteNames: { tv_speaker: 'TV SPEAKER' },
     level: 68, opacity: 1, routeNotice: false, routeRevealPending: false, routeLevelKnown: false,
     volumeBar: { volumeBarVisible: true }, nativeAudio: { volume: -1, volumeMax: 100 },
     fade: { stop: function () {} }, hold: { stop: function () {}, restart: function () { reveals++; } },
@@ -918,7 +918,7 @@ step('Dial uses each native volume event at once without accepting an ARC placeh
   var shown = [], syncs = 0, hidden = 0;
   var scope = vm.createContext({
     nativeRoute: 'tv_speaker', volumeStyle: 'dial', dialSelectionPending: false, dialRouteBlocked: false,
-    routeNotice: false, nativeVolumeView: { available: true }, nativeArcOutput: false, nativeVolumeCause: '',
+    routeNotice: false, nativeVolumeView: { available: true }, nativeArcOutput: false, selectedArcOutput: false, nativeVolumeCause: '',
     volumeBar: {volumeBarVisible: true}, nativeAudio: {volume: 0, volumeMax: 100, muted: false, disabled: false},
     dialVolumeVisible: false, dialRouteUserVolume: false, nativeDialLevelRoute: '',
     show: function (level, style, which, muted) { shown.push([level, which, muted]); return true; },
@@ -945,6 +945,12 @@ step('Dial uses each native volume event at once without accepting an ARC placeh
   vm.runInContext('nativeDialVolumeUpdated();', scope);
   assert.strictEqual(syncs, 1, 'a normal route change retains its first-frame rules');
   scope.routeNotice = false;
+  scope.selectedArcOutput = true;
+  scope.nativeVolumeCause = 'volumeUp';
+  vm.runInContext('nativeDialVolumeUpdated();', scope);
+  assert.strictEqual(shown.length, 4, 'settings ARC blocks TV volume before the compositor route catches up');
+  assert.strictEqual(vm.runInContext('ownsNativeDialLevel()', scope), false);
+  scope.selectedArcOutput = false;
   scope.nativeRoute = 'external_arc';
   scope.nativeArcOutput = true;
   scope.volumeBar.isOpen = true;
@@ -1041,6 +1047,35 @@ step('selected output notifies Dial before the native route but never opens it o
   ctx.msg = {configs:c};
   vm.runInContext('glasshouseSpeakerChanged(msg);',ctx);
   assert.strictEqual(bar.speakerLevel, -1, 'ignore late TV telemetry while the selection is pending');
+  done();
+});
+
+step('Dial ignores a queued TV level on initial ARC selection and keeps waiting for the receiver', function (done) {
+  var view = { children: [] }; view.parent = { children: [view] };
+  var stops = [], shown = [];
+  var bar = {
+    nativeRoute: 'tv_speaker', nativeArcOutput: false, volumeBar: {},
+    stopArcWait: function (hold) { stops.push(hold); },
+    show: function (level) { shown.push(level); }
+  };
+  var ctx = vm.createContext({ Date: Date, views: { starfishVolume: view }, Qt: {
+    createQmlObject: function (_, owner, name) { return name === 'glasshouseNativeAudio' ? null : bar; }
+  } });
+  vm.runInContext(levelBar.filterShow('test') + '\nvar value={volumeOsdStyle:"dial",speakerBar:true};\n' + levelBar.filterConfig(), ctx);
+  vm.runInContext('glasshouseSelectedOutputChanged({settings:{soundOutput:"external_arc"}});', ctx);
+  assert.strictEqual(bar.selectedArcOutput, true);
+  var c = {};
+  c[levelBar.SPEAKER_KEY] = { level: 10, at: Date.now(), tv: { label: 'TV', output: 'tv_speaker', draw: true } };
+  ctx.msg = { configs: c };
+  vm.runInContext('glasshouseSpeakerChanged(msg);', ctx);
+  assert.deepEqual(shown, []);
+  assert.deepEqual(stops, []);
+  bar.nativeRoute = 'external_arc';
+  bar.nativeArcOutput = true;
+  c[levelBar.SPEAKER_KEY] = { level: 46, at: Date.now() };
+  vm.runInContext('glasshouseSpeakerChanged(msg);', ctx);
+  assert.deepEqual(shown, [46]);
+  assert.deepEqual(stops, [true]);
   done();
 });
 
