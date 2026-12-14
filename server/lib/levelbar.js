@@ -319,6 +319,7 @@ var COMPOSITOR_BAR_QML = [
   '    property string nativeVolumeCause: nativeAudio && typeof nativeAudio.cause === "string" ? nativeAudio.cause : ""',
   '    onNativeVolumeCauseChanged: if (nativeVolumeCause === "volumeUp" || nativeVolumeCause === "volumeDown") dialVolumeIntent()',
   '    property bool nativeArcOutput: nativeRoute === "external_arc" || nativeRoute === "external_arc_sound_mode_sync"',
+  '    property bool selectedArcOutput: false',
   '    property bool nativeArcMuted: nativeArcOutput && nativeAudio.muted === true',
   // Start allowing LG's genuine ARC cue at selection, which can precede
   // AudioService publishing the new route. LG controls its own animation.
@@ -630,7 +631,8 @@ var COMPOSITOR_BAR_QML = [
   '        hold.restart();',
   '    }',
   '    function readNativeDialLevel() {',
-  '        if (nativeArcOutput || !nativeAudio || !volumeBar || volumeBar.volumeBarVisible !== true ||',
+  // Settings can report ARC before the compositor changes its native route.
+  '        if (selectedArcOutput || nativeArcOutput || !nativeAudio || !volumeBar || volumeBar.volumeBarVisible !== true ||',
   '            nativeAudio.muted === true || nativeAudio.disabled === true) return -1;',
   '        var value = nativeAudio.volume;',
   '        return typeof value === "number" && isFinite(value) && value >= 0 && value <= 100 ? value : -1;',
@@ -666,7 +668,7 @@ var COMPOSITOR_BAR_QML = [
   '        return true;',
   '    }',
   '    function ownsNativeDialLevel() {',
-  '        return volumeStyle === "dial" && !nativeArcOutput && !dialSelectionPending && !!nativeDialLevelRoute &&',
+  '        return volumeStyle === "dial" && !selectedArcOutput && !nativeArcOutput && !dialSelectionPending && !!nativeDialLevelRoute &&',
   '            nativeDialLevelRoute === nativeRoute && (nativeAudio.muted === true || readNativeDialLevel() >= 0);',
   '    }',
   '    function nativeDialVolumeUpdated() {',
@@ -1282,6 +1284,7 @@ function filterShow(inputBarId) {
     '            glasshouseOsdBar.speakerMuted = glasshouseSpeakerMuted;',
     '            glasshouseOsdBar.volumeStyle = glasshouseVolumeStyle;',
     '            glasshouseOsdBar.arcEnabled = glasshouseSpeaker;',
+    '            glasshouseOsdBar.selectedArcOutput = glasshouseSelectedArc();',
     '            glasshouseOsdBar.volumeHdr = glasshouseVolumeHdr;',
     '        }',
     '    } catch (e) {',
@@ -1358,6 +1361,9 @@ function filterShow(inputBarId) {
     '        }',
     '    } catch (e) {}',
     '}',
+    'function glasshouseSelectedArc() {',
+    '    return glasshouseSelectedOutput === "external_arc" || glasshouseSelectedOutput === "external_arc_sound_mode_sync";',
+    '}',
     'function glasshouseSelectedOutputChanged(payload) {',
     '    try {',
     '        var r = typeof payload === "string" ? JSON.parse(payload) : payload;',
@@ -1365,6 +1371,7 @@ function filterShow(inputBarId) {
     '        if (typeof output !== "string" || !output || output === glasshouseSelectedOutput) return;',
     '        var previous = glasshouseSelectedOutput;',
     '        glasshouseSelectedOutput = output;',
+    '        if (glasshouseOsdBar) glasshouseOsdBar.selectedArcOutput = glasshouseSelectedArc();',
     '        if (previous && glasshouseOsdBar && typeof glasshouseOsdBar.noticeArcIntro === "function") glasshouseOsdBar.noticeArcIntro(output, previous);',
     '        if (previous && glasshouseOsdBar && glasshouseVolumeStyle === "dial" && typeof glasshouseOsdBar.stageDialSelection === "function")',
     '            glasshouseOsdBar.stageDialSelection(output);',
@@ -1402,6 +1409,8 @@ function filterShow(inputBarId) {
     '            return;',
     '        }',
     '        var tv = v.tv && typeof v.tv.label === "string";',
+    // A late TV-side sample must not repaint Dial or cancel the wait for ARC.
+    '        if (tv && glasshouseSelectedArc()) return;',
     // Queued TV levels (or a late clear from the former route) must not
     // undo a value already shown from native audio. Keep the mute/fallback path.
     '        var active = glasshouseOsdBar;',
