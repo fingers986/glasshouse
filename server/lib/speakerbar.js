@@ -25,6 +25,7 @@ var LEGACY = 'com.webos.audio/getVolume';
 var ARC_OUTPUTS = ['external_arc', 'external_arc_sound_mode_sync'];
 var ARC_STATUS_DELAY_MS = 750;
 var ARC_STATUS_RETRY_MS = 1250;
+var LIVE_ARC_KEY_MS = 2000;
 
 var cecVolumeLib = null;  // lib/cecvolume.js
 var SubscriptionCtor = null; // luna.Subscription
@@ -49,6 +50,7 @@ var arcStatusUnsupported = false;
 var dial = false;
 var arc = false;
 var running = false;
+var liveArcKeyAt = null;
 
 function isArc(output) {
   return ARC_OUTPUTS.indexOf(output) !== -1;
@@ -113,7 +115,11 @@ function waitForArcLevel() {
 }
 
 function onReport(r) {
-  if (!arc || !following) return;
+  if (!following) return;
+  var sinceKey = liveArcKeyAt === null ? -1 : Date.now() - liveArcKeyAt;
+  // A manual key on the live ARC route also permits a fresh receiver report
+  // when the settings service still says TV speakers. Never use the TV number.
+  if (!arc && (sinceKey < 0 || sinceKey >= LIVE_ARC_KEY_MS)) return;
   // Some receivers first report an unknown level while waking. Do not cut
   // the bounded first wait short unless we have a level or a true mute bit.
   if (awaitingArcLevel && r.level === null && r.muted !== true) return;
@@ -148,15 +154,17 @@ function dialLabel(output) {
 function stopVolume() {
   if (volumeSub) { volumeSub.stop(); volumeSub = null; }
   previous = null;
+  liveArcKeyAt = null;
 }
 
 function watchVolume() {
-  if (!SubscriptionCtor || volumeSub || !dial || !route || /arc/i.test(route)) return;
+  if (!SubscriptionCtor || volumeSub || (!dial && !following) || !route || /arc/i.test(route)) return;
   var watch = new SubscriptionCtor(legacy ? LEGACY : MASTER, { subscribe: true }, null, {
     message: function (r) {
       if (watch !== volumeSub || !r) return;
       if (r.returnValue === false) {
         previous = null;
+        liveArcKeyAt = null;
         clearLevel();
         if (!legacy && /unknown (method|service)/i.test(String(r.errorText || ''))) {
           legacy = true;
@@ -168,6 +176,15 @@ function watchVolume() {
       var vs = r.volumeStatus;
       var v = audioValues(r, routeKey);
       var source = vs || r;
+      if (v.output && !isArc(v.output)) liveArcKeyAt = null;
+      if (!arc && following && isArc(v.output) &&
+          (source.cause === 'volumeUp' || source.cause === 'volumeDown' ||
+           source.cause === 'setMute' || source.cause === 'mute' || source.cause === 'unmute')) {
+        previous = null;
+        liveArcKeyAt = Date.now();
+        return;
+      }
+      if (!dial) return;
       // The service can notify just mute or just the level. Reuse the
       // confirmed fields only within this same live subscription and route.
       if (previous && v.output === null) v.output = route;
@@ -194,7 +211,9 @@ function watchVolume() {
       previous = { volume: v.volume, muted: muted, max: max };
     },
     close: function () {
-      if (watch === volumeSub && previous) { previous = null; clearLevel(); }
+      if (watch !== volumeSub) return;
+      liveArcKeyAt = null;
+      if (previous) { previous = null; clearLevel(); }
     }
   });
   volumeSub = watch;
@@ -262,8 +281,9 @@ function refresh() {
       if (arc) clearLevel();
     }
   }
+  if (!dial && !following) stopVolume();
   if (wasDial && !dial) {
-    stopVolume();
+    previous = null;
     if (!arc) clearLevel();
   }
   if (!running) {
