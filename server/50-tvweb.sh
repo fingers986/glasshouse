@@ -565,15 +565,7 @@ fi
 # Prefer tvwebctl: it starts the watchdog alongside the server. The direct
 # line stays as a fallback for installs that predate that script.
 (
-  # A short buffer so the server does not contend with the busiest part of boot,
-  # then start: the sooner it is up, the sooner Home Assistant has the TV's state
-  # after a power-on (and the sooner the launcher, if it is the home, can load).
-  # The server retries MQTT, so it is fine to start before the network settles.
-  # Not while Glasshouse Home is on: its page shows the Glasshouse mark until
-  # the server answers, about 12 s after the open with the buffer (a G5,
-  # webOS 10.3.1), and on webOS 4 the Home key opens it before this hook runs
-  # (25 s and 41 s into a B8's boot).
-  [ "$home_on" -eq 1 ] || sleep 5
+  # Start without an extra delay once Homebrew reaches this hook.
   /usr/bin/pkill -9 -f tvweb.js 2>/dev/null && sleep 1
   if [ -f /var/lib/tvweb/services_stopped ]; then
     while read -r job; do
