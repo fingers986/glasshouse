@@ -35,7 +35,7 @@ function start(requestArcStatus) {
   speakerBar.init({ cecVolume: cec, subscription: FakeSub, requestArcStatus: requestArcStatus, setLevel: function (l, m, tv, waitArc) { if (waitArc) waits.push([l, m, tv]); else { levels.push(l); muted.push(m); } }, enabled: function () { return on; } });
   speakerBar.refresh();
 }
-function output(value) { subs[subs.length - 1].handlers.message({ returnValue: true, settings: { soundOutput: value } }); }
+function output(value) { subs[0].handlers.message({ returnValue: true, settings: { soundOutput: value } }); }
 function report(level, muted) { cec.onLevel({ level: level, muted: !!muted }); }
 
 var steps = [];
@@ -212,6 +212,47 @@ step('shutdown with the setting off writes nothing', function () {
   speakerBar.refresh();
   speakerBar.shutdown();
   assert.deepEqual(levels, []);
+});
+
+[false, true].forEach(function (dial) {
+  step('manual ARC volume survives a stale TV-speaker setting (' + (dial ? 'Dial' : 'Original') + ')', function () {
+    var events = [], now = 10000, actualNow = Date.now;
+    subs = [];
+    Date.now = function () { return now; };
+    try {
+      speakerBar.init({ cecVolume: cec, subscription: FakeSub,
+        setLevel: function (l, m, tv) { events.push([l, m, tv]); },
+        enabled: function () { return true; }, dial: function () { return dial; } });
+      speakerBar.refresh();
+      output('tv_speaker');
+      var active = subs[1];
+      assert.strictEqual(active.uri, 'com.webos.service.audio/master/getVolume');
+      events = [];
+      function event(route, cause) {
+        active.handlers.message({ returnValue: true, volumeStatus: {
+          soundOutput: route, volume: 33, muteStatus: false, adjustVolume: true, cause: cause
+        } });
+      }
+      event('external_arc', 'setVolume');
+      report(30);
+      assert.deepEqual(events, [], 'automatic changes do not authorize an ARC popup');
+      event('external_arc', 'volumeUp');
+      now += 220;
+      report(30);
+      assert.deepEqual(events, [[30, false, undefined]], 'show the receiver report, not TV-side 33');
+      now += 2000;
+      report(28);
+      assert.strictEqual(events.length, 1, 'the override expires');
+      event('external_arc', 'volumeDown');
+      event('internal', 'setVolume');
+      report(28);
+      assert.strictEqual(events.filter(function (event) { return event[0] === 28; }).length, 0,
+        'switching away from ARC cancels the override');
+    } finally {
+      speakerBar.stop();
+      Date.now = actualNow;
+    }
+  });
 });
 
 step('TV-managed Dial uses only confirmed changes, with ARC switched off independently', function () {

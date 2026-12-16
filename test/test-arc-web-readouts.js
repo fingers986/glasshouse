@@ -9,6 +9,18 @@ var from = js.indexOf('    const arc = /^(external_arc');
 var to = js.indexOf("    q('mute').classList.toggle('on', muted);", from);
 assert.ok(from >= 0 && to > from, 'run the web stats readout code');
 var readout = js.slice(from, to);
+var browserNumber = Number;
+// This browser snippet also runs in the CI matrix's pre-ES2015 Node VM.
+// Adapt its declaration and single callback syntax only in that harness.
+try { new vm.Script('var identity = x => x;'); }
+catch (e) {
+  if (!(e instanceof SyntaxError)) throw e;
+  readout = readout.replace(/\bconst\b/g, 'var')
+    .replace('b => { b.disabled = settling; }', 'function (b) { b.disabled = settling; }');
+}
+if (typeof Number.isInteger !== 'function') {
+  browserNumber = { isInteger: function (n) { return typeof n === 'number' && isFinite(n) && Math.floor(n) === n; } };
+}
 function draw(stats) {
   var nodes = {};
   function get(key) {
@@ -19,7 +31,7 @@ function draw(stats) {
     });
   }
   vm.runInNewContext(readout, {
-    d: stats, q: get, getLease: function () { return undefined; },
+    Number: browserNumber, d: stats, q: get, getLease: function () { return undefined; },
     volDragging: false, volSettleUntil: 0, asleep: false, muted: false,
     t: function (_, fallback) { return fallback; }
   });
